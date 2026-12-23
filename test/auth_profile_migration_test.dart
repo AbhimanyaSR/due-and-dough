@@ -285,7 +285,10 @@ class FakeAuthBackend implements AuthBackend {
     }
     walletsByUserId[userId] = setup.wallets;
 
-    final existingWallets = walletAccountsByUserId.putIfAbsent(userId, () => []);
+    final existingWallets = walletAccountsByUserId.putIfAbsent(
+      userId,
+      () => [],
+    );
     final existingWalletKeys = existingWallets.map((w) => w.dedupeKey).toSet();
     final hasPrimary = existingWallets.any((w) => w.isPrimary);
 
@@ -1125,7 +1128,9 @@ void main() {
       'account deletion handles no photos, nested storage folders, storage failures without partial deletion, duplicate prevention, and cross-user isolation',
       () async {
         backend.requireEmailVerificationOnSignUp = false;
-        final auth = Get.put(AuthController(backend: backend, storage: storage));
+        final auth = Get.put(
+          AuthController(backend: backend, storage: storage),
+        );
         final todoCtrl = Get.put(TodoController(storage: storage));
         final financeCtrl = Get.put(
           FinanceController(storage: storage, backend: backend),
@@ -1208,7 +1213,10 @@ void main() {
 
         // User 2 auth, DB records, nested storage files, and GetStorage data are gone
         expect(auth.authState.value, AuthGateState.unauthenticated);
-        expect(backend.usersByEmail.containsKey('user2_del@example.com'), isFalse);
+        expect(
+          backend.usersByEmail.containsKey('user2_del@example.com'),
+          isFalse,
+        );
         expect(backend.profilesByUserId.containsKey(user2Id), isFalse);
         expect(backend.walletAccountsByUserId[user2Id], isNull);
         expect(backend.budgetsByUserId[user2Id], isNull);
@@ -1224,10 +1232,15 @@ void main() {
         expect(storage.read(AuthController.activeCurrencyKey), isNull);
 
         // User 1 and shared files remain completely untouched!
-        expect(backend.usersByEmail.containsKey('user1_del@example.com'), isTrue);
+        expect(
+          backend.usersByEmail.containsKey('user1_del@example.com'),
+          isTrue,
+        );
         expect(backend.profilesByUserId.containsKey(user1Id), isTrue);
         expect(
-          backend.storedPhotos.containsKey('$user1Id/nested/receipts/2026/bill.png'),
+          backend.storedPhotos.containsKey(
+            '$user1Id/nested/receipts/2026/bill.png',
+          ),
           isTrue,
         );
         expect(
@@ -1248,7 +1261,10 @@ void main() {
           isFalse,
         );
         expect(await auth.deleteAccount(), isTrue);
-        expect(backend.usersByEmail.containsKey('nophoto@example.com'), isFalse);
+        expect(
+          backend.usersByEmail.containsKey('nophoto@example.com'),
+          isFalse,
+        );
         expect(backend.profilesByUserId.containsKey(noPhotoId), isFalse);
       },
     );
@@ -1257,7 +1273,9 @@ void main() {
       'ProfileScreen delete confirmation handles storage error retry and navigates to WelcomeScreen on success',
       (tester) async {
         backend.requireEmailVerificationOnSignUp = false;
-        final auth = Get.put(AuthController(backend: backend, storage: storage));
+        final auth = Get.put(
+          AuthController(backend: backend, storage: storage),
+        );
         final todoCtrl = Get.put(TodoController(storage: storage));
         todoCtrl.addTodo(text: 'Local task before delete');
 

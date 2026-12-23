@@ -9,10 +9,14 @@ import 'package:todo_app/controllers/budget_controller.dart';
 import 'package:todo_app/controllers/finance_controller.dart';
 import 'package:todo_app/controllers/migration_controller.dart';
 import 'package:todo_app/controllers/money_to_receive_controller.dart';
+import 'package:todo_app/controllers/recurring_transaction_controller.dart';
+import 'package:todo_app/controllers/reminder_controller.dart';
 import 'package:todo_app/controllers/savings_goal_controller.dart';
 import 'package:todo_app/controllers/todo_controller.dart';
 import 'package:todo_app/controllers/wallet_controller.dart';
-import 'package:todo_app/services/supabase_service.dart';
+import 'package:todo_app/services/local_database.dart';
+// TEMPORARILY DISABLED IN LOCAL-ONLY MODE:
+// import 'package:todo_app/services/supabase_service.dart';
 
 class SplashScreen extends StatefulWidget {
   final Duration splashDuration;
@@ -114,7 +118,10 @@ class _SplashScreenState extends State<SplashScreen>
     }
 
     await GetStorage.init();
-    await SupabaseService.instance.initialize();
+    // TEMPORARILY DISABLED SUPABASE INITIALIZATION in local-only mode.
+    // await SupabaseService.instance.initialize();
+    await LocalDatabase.instance.initialize();
+    await LocalDatabase.instance.migrateFromGetStorageIfNeeded();
     if (!Get.isRegistered<TodoController>()) {
       Get.put(TodoController());
     }
@@ -135,6 +142,12 @@ class _SplashScreenState extends State<SplashScreen>
     }
     if (!Get.isRegistered<SavingsGoalController>()) {
       Get.put(SavingsGoalController(), permanent: true);
+    }
+    if (!Get.isRegistered<RecurringTransactionController>()) {
+      Get.put(RecurringTransactionController(), permanent: true);
+    }
+    if (!Get.isRegistered<ReminderController>()) {
+      Get.put(ReminderController(), permanent: true);
     }
     final authController = Get.isRegistered<AuthController>()
         ? Get.find<AuthController>()

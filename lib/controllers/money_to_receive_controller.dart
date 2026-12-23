@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:todo_app/models/borrowed_money_model.dart';
 import 'package:todo_app/models/money_to_receive_model.dart';
+import 'package:todo_app/services/local_database.dart';
 
 /// Pairs a received repayment with its parent [MoneyToReceiveEntry].
 class ReceivedPaymentRecord {
@@ -15,11 +18,18 @@ class MoneyToReceiveController extends GetxController {
   static const String storageKey = 'money_to_receive_by_month';
 
   final GetStorage _storage;
+  final LocalDatabase _db;
   final entries = <MoneyToReceiveEntry>[].obs;
   int _idSequence = 0;
 
-  MoneyToReceiveController({GetStorage? storage})
-    : _storage = storage ?? GetStorage();
+  final Completer<void> _readyCompleter = Completer<void>();
+  bool _mutatedBeforeLoad = false;
+
+  MoneyToReceiveController({GetStorage? storage, LocalDatabase? db})
+    : _storage = storage ?? GetStorage(),
+      _db = db ?? LocalDatabase.instance;
+
+  Future<void> get ready => _readyCompleter.future;
 
   String _nextId() =>
       '${DateTime.now().microsecondsSinceEpoch}_${_idSequence++}';
@@ -28,7 +38,44 @@ class MoneyToReceiveController extends GetxController {
   void onInit() {
     super.onInit();
     _loadFromStorage();
-    ever(entries, (_) => _persistToStorage());
+    if (_db.isOpen) {
+      unawaited(loadFromDatabase());
+    } else if (!_readyCompleter.isCompleted) {
+      _readyCompleter.complete();
+    }
+  }
+
+  void _persistToStorage() {
+    final Map<String, List<Map<String, dynamic>>> grouped = {};
+    for (final entry in entries) {
+      final key = entry.monthKey;
+      grouped.putIfAbsent(key, () => []).add(entry.toJson());
+    }
+    _storage.write(storageKey, grouped);
+  }
+
+  Future<void> loadFromDatabase() async {
+    try {
+      await _db.migrateFromGetStorageIfNeeded(_storage);
+      final dbEntries = await _db.fetchMoneyToReceiveEntries();
+      if (!_mutatedBeforeLoad) {
+        entries.assignAll(dbEntries);
+      } else {
+        final existingIds = entries.map((e) => e.id).toSet();
+        for (final entry in entries) {
+          await _db.upsertMoneyToReceiveEntry(entry);
+        }
+        final merged = [
+          ...entries,
+          ...dbEntries.where((e) => !existingIds.contains(e.id)),
+        ]..sort((a, b) => b.givenDate.compareTo(a.givenDate));
+        entries.assignAll(merged);
+      }
+    } finally {
+      if (!_readyCompleter.isCompleted) {
+        _readyCompleter.complete();
+      }
+    }
   }
 
   void _loadFromStorage() {
@@ -51,15 +98,6 @@ class MoneyToReceiveController extends GetxController {
 
     loaded.sort((a, b) => b.givenDate.compareTo(a.givenDate));
     entries.assignAll(loaded);
-  }
-
-  void _persistToStorage() {
-    final Map<String, List<Map<String, dynamic>>> grouped = {};
-    for (final entry in entries) {
-      final key = entry.monthKey;
-      grouped.putIfAbsent(key, () => []).add(entry.toJson());
-    }
-    _storage.write(storageKey, grouped);
   }
 
   DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
@@ -230,6 +268,12 @@ class MoneyToReceiveController extends GetxController {
     final updated = [...entries, entry]
       ..sort((a, b) => b.givenDate.compareTo(a.givenDate));
     entries.assignAll(updated);
+    _mutatedBeforeLoad = true;
+    if (_db.isOpen) {
+      _db.trackWrite(_db.upsertMoneyToReceiveEntry(entry));
+    } else {
+      _persistToStorage();
+    }
     return null;
   }
 
@@ -280,11 +324,23 @@ class MoneyToReceiveController extends GetxController {
     updated[index] = updatedEntry;
     updated.sort((a, b) => b.givenDate.compareTo(a.givenDate));
     entries.assignAll(updated);
+    _mutatedBeforeLoad = true;
+    if (_db.isOpen) {
+      _db.trackWrite(_db.upsertMoneyToReceiveEntry(updatedEntry));
+    } else {
+      _persistToStorage();
+    }
     return null;
   }
 
   void deleteLent(String id) {
     entries.removeWhere((e) => e.id == id);
+    _mutatedBeforeLoad = true;
+    if (_db.isOpen) {
+      _db.trackWrite(_db.deleteMoneyToReceiveEntry(id));
+    } else {
+      _persistToStorage();
+    }
   }
 
   String? addReceivedPayment({
@@ -329,7 +385,14 @@ class MoneyToReceiveController extends GetxController {
     final updatedRepayments = [payment, ...existing.repayments]
       ..sort((a, b) => b.date.compareTo(a.date));
 
-    entries[index] = existing.copyWith(repayments: updatedRepayments);
+    final updatedEntry = existing.copyWith(repayments: updatedRepayments);
+    entries[index] = updatedEntry;
+    _mutatedBeforeLoad = true;
+    if (_db.isOpen) {
+      _db.trackWrite(_db.upsertMoneyToReceiveEntry(updatedEntry));
+    } else {
+      _persistToStorage();
+    }
     return null;
   }
 
@@ -344,6 +407,13 @@ class MoneyToReceiveController extends GetxController {
     final updatedRepayments = existing.repayments
         .where((r) => r.id != paymentId)
         .toList();
-    entries[index] = existing.copyWith(repayments: updatedRepayments);
+    final updatedEntry = existing.copyWith(repayments: updatedRepayments);
+    entries[index] = updatedEntry;
+    _mutatedBeforeLoad = true;
+    if (_db.isOpen) {
+      _db.trackWrite(_db.upsertMoneyToReceiveEntry(updatedEntry));
+    } else {
+      _persistToStorage();
+    }
   }
 }

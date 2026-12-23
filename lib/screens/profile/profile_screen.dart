@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
@@ -40,8 +42,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   void initState() {
     super.initState();
+    if (_auth.profile.value == null && _auth.isLocalOnlyMode) {
+      _auth.restoreSession();
+    }
     _syncFromProfile(_auth.profile.value);
-    if (_auth.session.value != null) {
+    if (!_auth.isLocalOnlyMode && _auth.session.value != null) {
       _migration.loadCheckpointForUser(_auth.session.value!.userId);
     }
   }
@@ -313,6 +318,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
         final session = auth.session.value;
 
         if (profile == null || session == null) {
+          if (auth.isLocalOnlyMode) {
+            return const Center(child: CircularProgressIndicator());
+          }
           return Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
@@ -365,10 +373,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
         final cp = migration.checkpoint.value;
         final summary = migration.detectLocalDataSummary();
+        final localAvatarFile =
+            (profile.avatarPath != null &&
+                profile.avatarPath!.isNotEmpty &&
+                File(profile.avatarPath!).existsSync())
+            ? File(profile.avatarPath!)
+            : null;
+        final ImageProvider? avatarImage = localAvatarFile != null
+            ? FileImage(localAvatarFile)
+            : ((profile.avatarUrl != null && profile.avatarUrl!.isNotEmpty)
+                  ? NetworkImage(profile.avatarUrl!)
+                  : null);
 
         return ListView(
           padding: const EdgeInsets.all(18),
           children: [
+            if (auth.isLocalOnlyMode) ...[
+              const AuthStatusBanner(
+                message:
+                    'Local-Only Personal Mode: Profile and finance records are saved locally on this device (Supabase cloud sync is temporarily disabled).',
+                isError: false,
+              ),
+              const SizedBox(height: 12),
+            ],
             if (auth.errorMessage.value != null) ...[
               AuthStatusBanner(
                 message: auth.errorMessage.value!,
@@ -404,14 +431,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       CircleAvatar(
                         radius: 46,
                         backgroundColor: MyLedgerTheme.softLavender,
-                        backgroundImage:
-                            (profile.avatarUrl != null &&
-                                profile.avatarUrl!.isNotEmpty)
-                            ? NetworkImage(profile.avatarUrl!)
-                            : null,
-                        child:
-                            (profile.avatarUrl == null ||
-                                profile.avatarUrl!.isEmpty)
+                        backgroundImage: avatarImage,
+                        child: avatarImage == null
                             ? Text(
                                 profile.initials,
                                 style: const TextStyle(
@@ -628,121 +649,129 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(22),
+            // TEMPORARILY DISABLED IN LOCAL-ONLY MODE:
+            // Cloud Backup & Migration and Security & Account (password/logout/cloud delete)
+            // remain intact when a cloud AuthBackend is active.
+            if (!auth.isLocalOnlyMode) ...[
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Cloud Backup & Migration',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      cp?.status == MigrationStatus.verifiedCompleted
+                          ? 'Local GetStorage records (${summary.totalPrimaryRecords}) verified in cloud.'
+                          : summary.hasAnyData
+                          ? '${summary.totalPrimaryRecords} local records found on this device.'
+                          : 'No unmigrated local records found on this device.',
+                      style: const TextStyle(
+                        color: MyLedgerTheme.subtitleInk,
+                        fontSize: 13,
+                      ),
+                    ),
+                    if (summary.hasAnyData &&
+                        cp?.status != MigrationStatus.verifiedCompleted) ...[
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: auth.isSupabaseConfigured
+                            ? () => showLocalDataMigrationDialog(
+                                context,
+                                userId: session.userId,
+                                migrationController: migration,
+                              )
+                            : null,
+                        icon: const Icon(Icons.cloud_upload_outlined),
+                        label: Text(
+                          cp?.status == MigrationStatus.failed
+                              ? 'Retry Local Data Migration'
+                              : 'Migrate Local Data to Cloud',
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Cloud Backup & Migration',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Security & Account',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    cp?.status == MigrationStatus.verifiedCompleted
-                        ? 'Local GetStorage records (${summary.totalPrimaryRecords}) verified in cloud.'
-                        : summary.hasAnyData
-                        ? '${summary.totalPrimaryRecords} local records found on this device.'
-                        : 'No unmigrated local records found on this device.',
-                    style: const TextStyle(
-                      color: MyLedgerTheme.subtitleInk,
-                      fontSize: 13,
-                    ),
-                  ),
-                  if (summary.hasAnyData &&
-                      cp?.status != MigrationStatus.verifiedCompleted) ...[
                     const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      onPressed: auth.isSupabaseConfigured
-                          ? () => showLocalDataMigrationDialog(
-                              context,
-                              userId: session.userId,
-                              migrationController: migration,
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.lock_outline),
+                      title: const Text('Change Password'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: _showChangePasswordSheet,
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.logout),
+                      title: const Text('Log Out'),
+                      onTap: _confirmLogout,
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      enabled:
+                          !auth.isLoading.value &&
+                          !auth.isDeletingAccount.value,
+                      leading: Icon(
+                        Icons.delete_forever_outlined,
+                        color: Colors.red.shade700,
+                      ),
+                      title: Text(
+                        auth.isDeletingAccount.value
+                            ? 'Deleting Account...'
+                            : 'Delete Account',
+                        style: TextStyle(
+                          color: Colors.red.shade700,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      trailing: auth.isDeletingAccount.value
+                          ? SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.red.shade700,
+                              ),
                             )
                           : null,
-                      icon: const Icon(Icons.cloud_upload_outlined),
-                      label: Text(
-                        cp?.status == MigrationStatus.failed
-                            ? 'Retry Local Data Migration'
-                            : 'Migrate Local Data to Cloud',
-                      ),
+                      onTap:
+                          (auth.isLoading.value || auth.isDeletingAccount.value)
+                          ? null
+                          : _confirmDeleteAccount,
                     ),
                   ],
-                ],
+                ),
               ),
-            ),
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(22),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Security & Account',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.lock_outline),
-                    title: const Text('Change Password'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: _showChangePasswordSheet,
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.logout),
-                    title: const Text('Log Out'),
-                    onTap: _confirmLogout,
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    enabled: !auth.isLoading.value && !auth.isDeletingAccount.value,
-                    leading: Icon(
-                      Icons.delete_forever_outlined,
-                      color: Colors.red.shade700,
-                    ),
-                    title: Text(
-                      auth.isDeletingAccount.value
-                          ? 'Deleting Account...'
-                          : 'Delete Account',
-                      style: TextStyle(
-                        color: Colors.red.shade700,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    trailing: auth.isDeletingAccount.value
-                        ? SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.red.shade700,
-                            ),
-                          )
-                        : null,
-                    onTap: (auth.isLoading.value || auth.isDeletingAccount.value)
-                        ? null
-                        : _confirmDeleteAccount,
-                  ),
-                ],
-              ),
-            ),
+            ],
           ],
         );
       }),

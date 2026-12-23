@@ -11,8 +11,7 @@ import 'package:todo_app/widgets/onboarding_finance_sheets.dart';
 class WalletsScreen extends StatelessWidget {
   WalletsScreen({super.key});
 
-  final WalletController walletController =
-      Get.isRegistered<WalletController>()
+  final WalletController walletController = Get.isRegistered<WalletController>()
       ? Get.find<WalletController>()
       : Get.put(WalletController());
 

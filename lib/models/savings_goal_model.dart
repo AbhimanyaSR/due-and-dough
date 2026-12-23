@@ -36,7 +36,8 @@ class SavingsGoal {
       targetAmount <= 0 ? 0.0 : (currentAmount / targetAmount).clamp(0.0, 1.0);
 
   bool get isCompleted =>
-      targetAmount > 0 && roundCurrency(currentAmount) >= roundCurrency(targetAmount);
+      targetAmount > 0 &&
+      roundCurrency(currentAmount) >= roundCurrency(targetAmount);
 
   String get dedupeKey => title.trim().toLowerCase();
 
@@ -88,8 +89,9 @@ class SavingsGoal {
             (json['currentAmount'] as num?)?.toDouble() ??
             0.0,
       ),
-      targetDate:
-          rawTargetDate.isNotEmpty ? DateTime.tryParse(rawTargetDate) : null,
+      targetDate: rawTargetDate.isNotEmpty
+          ? DateTime.tryParse(rawTargetDate)
+          : null,
       currency: (json['currency']?.toString().trim().isNotEmpty ?? false)
           ? json['currency'].toString()
           : 'INR',
@@ -170,8 +172,7 @@ class SavingsContribution {
       id: json['id']?.toString() ?? '',
       goalId: json['goalId']?.toString() ?? '',
       amount: roundCurrency((json['amount'] as num?)?.toDouble() ?? 0.0),
-      date:
-          DateTime.tryParse(json['date']?.toString() ?? '') ?? DateTime.now(),
+      date: DateTime.tryParse(json['date']?.toString() ?? '') ?? DateTime.now(),
       walletId: json['walletId']?.toString(),
       walletName: json['walletName']?.toString(),
       note: json['note']?.toString() ?? '',

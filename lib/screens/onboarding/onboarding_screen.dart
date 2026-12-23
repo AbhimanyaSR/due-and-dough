@@ -64,13 +64,17 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       if (raw.isEmpty) return null;
       final parsed = double.tryParse(raw);
       if (parsed == null || parsed < 0) {
-        _auth.errorMessage.value = 'Enter a valid non-negative amount for $label.';
+        _auth.errorMessage.value =
+            'Enter a valid non-negative amount for $label.';
         return double.nan;
       }
       return parsed;
     }
 
-    final primaryBalance = parseOptionalAmount(_openingBalanceCtrl, 'Primary Balance');
+    final primaryBalance = parseOptionalAmount(
+      _openingBalanceCtrl,
+      'Primary Balance',
+    );
     if (primaryBalance != null && primaryBalance.isNaN) return;
 
     final bankBalance = _includeBankAccount
@@ -78,34 +82,47 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         : null;
     if (bankBalance != null && bankBalance.isNaN) return;
 
-    final monthlyIncome = parseOptionalAmount(_monthlyIncomeCtrl, 'Monthly Income');
+    final monthlyIncome = parseOptionalAmount(
+      _monthlyIncomeCtrl,
+      'Monthly Income',
+    );
     if (monthlyIncome != null && monthlyIncome.isNaN) return;
 
-    final monthlyBudget = parseOptionalAmount(_monthlyBudgetCtrl, 'Monthly Budget');
+    final monthlyBudget = parseOptionalAmount(
+      _monthlyBudgetCtrl,
+      'Monthly Budget',
+    );
     if (monthlyBudget != null && monthlyBudget.isNaN) return;
 
-    final goalTarget = parseOptionalAmount(_goalTargetCtrl, 'Savings Goal Target');
+    final goalTarget = parseOptionalAmount(
+      _goalTargetCtrl,
+      'Savings Goal Target',
+    );
     if (goalTarget != null && goalTarget.isNaN) return;
 
     final primaryName = _walletNameCtrl.text.trim();
     if (primaryName.isEmpty && (primaryBalance ?? 0) > 0) {
-      _auth.errorMessage.value = 'Enter a Wallet Name for your primary balance.';
+      _auth.errorMessage.value =
+          'Enter a Wallet Name for your primary balance.';
       return;
     }
 
     final bankName = _bankNameCtrl.text.trim();
     if (_includeBankAccount && bankName.isEmpty && (bankBalance ?? 0) > 0) {
-      _auth.errorMessage.value = 'Enter a Bank Name for your bank account balance.';
+      _auth.errorMessage.value =
+          'Enter a Bank Name for your bank account balance.';
       return;
     }
 
     final goalTitle = _goalTitleCtrl.text.trim();
     if (goalTitle.isNotEmpty && (goalTarget == null || goalTarget <= 0)) {
-      _auth.errorMessage.value = 'Enter a target amount greater than 0 for "$goalTitle".';
+      _auth.errorMessage.value =
+          'Enter a target amount greater than 0 for "$goalTitle".';
       return;
     }
     if (goalTitle.isEmpty && (goalTarget ?? 0) > 0) {
-      _auth.errorMessage.value = 'Enter a Goal Name for your savings goal target.';
+      _auth.errorMessage.value =
+          'Enter a Goal Name for your savings goal target.';
       return;
     }
 

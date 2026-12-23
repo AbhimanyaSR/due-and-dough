@@ -127,10 +127,7 @@ abstract class AuthBackend {
     required WalletAccount wallet,
   });
 
-  Future<void> deleteWallet({
-    required String userId,
-    required String walletId,
-  });
+  Future<void> deleteWallet({required String userId, required String walletId});
 
   Future<List<MonthlyBudget>> fetchBudgets(String userId);
 
@@ -184,6 +181,12 @@ abstract class AuthBackend {
   });
 }
 
+/// Supabase implementation of [AuthBackend].
+///
+/// NOTE (Local-Only Mode): This backend is temporarily bypassed at runtime in
+/// favor of `LocalAuthBackend` (`lib/services/local_auth_backend.dart`) so the
+/// app works offline without Supabase Auth or Google Sign-In. Keep this class
+/// intact for future cloud sync re-enabling.
 class SupabaseAuthBackend implements AuthBackend {
   final SupabaseService _supabaseService;
   bool _googleInitialized = false;
@@ -559,7 +562,8 @@ class SupabaseAuthBackend implements AuthBackend {
 
       final walletRows = <Map<String, dynamic>>[];
       for (final w in setup.wallets) {
-        final normalizedKey = '${w.name.trim().toLowerCase()}::${w.type.dbValue}';
+        final normalizedKey =
+            '${w.name.trim().toLowerCase()}::${w.type.dbValue}';
         if (existingKeys.contains(normalizedKey)) {
           continue;
         }

@@ -15,8 +15,7 @@ class SavingsGoalsScreen extends StatelessWidget {
       ? Get.find<SavingsGoalController>()
       : Get.put(SavingsGoalController());
 
-  final WalletController walletController =
-      Get.isRegistered<WalletController>()
+  final WalletController walletController = Get.isRegistered<WalletController>()
       ? Get.find<WalletController>()
       : Get.put(WalletController());
 
@@ -419,31 +418,33 @@ class SavingsGoalsScreen extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: 6),
-                          ...goalContribs.take(3).map(
-                            (c) => Padding(
-                              padding: const EdgeInsets.only(bottom: 4),
-                              child: Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      '${c.note}${c.walletName != null ? ' • From ${c.walletName}' : ''} (${formatShortDate(c.date)})',
-                                      style: const TextStyle(fontSize: 12),
-                                    ),
+                          ...goalContribs
+                              .take(3)
+                              .map(
+                                (c) => Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          '${c.note}${c.walletName != null ? ' • From ${c.walletName}' : ''} (${formatShortDate(c.date)})',
+                                          style: const TextStyle(fontSize: 12),
+                                        ),
+                                      ),
+                                      Text(
+                                        '+${formatMoney(c.amount, currencyCode: g.currency)}',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.green.shade700,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  Text(
-                                    '+${formatMoney(c.amount, currencyCode: g.currency)}',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.green.shade700,
-                                    ),
-                                  ),
-                                ],
+                                ),
                               ),
-                            ),
-                          ),
                         ],
                       ],
                     ),
@@ -461,7 +462,10 @@ class SavingsGoalsScreen extends StatelessWidget {
     children: [
       Text(
         label,
-        style: const TextStyle(fontSize: 11.5, color: MyLedgerTheme.subtitleInk),
+        style: const TextStyle(
+          fontSize: 11.5,
+          color: MyLedgerTheme.subtitleInk,
+        ),
       ),
       const SizedBox(height: 2),
       Text(

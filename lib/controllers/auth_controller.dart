@@ -19,6 +19,7 @@ import 'package:todo_app/screens/auth/welcome_screen.dart';
 import 'package:todo_app/screens/home_screen.dart';
 import 'package:todo_app/screens/onboarding/onboarding_screen.dart';
 import 'package:todo_app/services/auth_backend.dart';
+import 'package:todo_app/services/local_auth_backend.dart';
 import 'package:todo_app/services/supabase_service.dart';
 
 enum AuthGateState { unauthenticated, needsOnboarding, authenticated }
@@ -41,11 +42,14 @@ class AuthController extends GetxController {
 
   StreamSubscription<AuthStateEvent>? _authSub;
 
+  // TEMPORARILY DISABLED SUPABASE AUTH: Default to LocalAuthBackend for
+  // offline personal-use mode. Inject SupabaseAuthBackend() to re-enable cloud auth.
   AuthController({AuthBackend? backend, GetStorage? storage})
-    : _backend = backend ?? SupabaseAuthBackend(),
+    : _backend = backend ?? LocalAuthBackend(),
       _storage = storage ?? GetStorage();
 
-  bool get isSupabaseConfigured => _backend.isAvailable;
+  bool get isLocalOnlyMode => _backend is LocalAuthBackend;
+  bool get isSupabaseConfigured => !isLocalOnlyMode && _backend.isAvailable;
   String get configurationErrorMessage =>
       SupabaseService.instance.initializationError ??
       SupabaseConfig.validateConfiguration() ??
@@ -121,7 +125,7 @@ class AuthController extends GetxController {
       );
       profile.value = loaded;
       _storage.write(activeCurrencyKey, loaded.currency);
-      authState.value = loaded.onboardingCompleted
+      authState.value = (isLocalOnlyMode || loaded.onboardingCompleted)
           ? AuthGateState.authenticated
           : AuthGateState.needsOnboarding;
       await _syncLedgerControllers(current.userId);
@@ -143,6 +147,10 @@ class AuthController extends GetxController {
   }
 
   Widget destinationScreen() {
+    // Bypass Login, Register, Google Sign-In, and Onboarding in local-only mode.
+    if (isLocalOnlyMode) {
+      return const HomeScreen();
+    }
     if (isPasswordRecovery.value) {
       return const ForgotPasswordScreen(recoveryMode: true);
     }

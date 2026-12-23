@@ -12,8 +12,7 @@ import 'package:todo_app/widgets/onboarding_finance_sheets.dart';
 class BudgetPlannerScreen extends StatelessWidget {
   BudgetPlannerScreen({super.key});
 
-  final BudgetController budgetController =
-      Get.isRegistered<BudgetController>()
+  final BudgetController budgetController = Get.isRegistered<BudgetController>()
       ? Get.find<BudgetController>()
       : Get.put(BudgetController());
 

@@ -98,7 +98,9 @@ class WalletAccount {
           ? json['currency'].toString()
           : 'INR',
       isPrimary:
-          (json['is_primary'] as bool?) ?? (json['isPrimary'] as bool?) ?? false,
+          (json['is_primary'] as bool?) ??
+          (json['isPrimary'] as bool?) ??
+          false,
       createdAt:
           DateTime.tryParse(
             (json['created_at'] ?? json['createdAt'])?.toString() ?? '',

@@ -28,15 +28,16 @@ void main() {
   });
 
   tearDownAll(() async {
-    if (tempDir.existsSync()) {
-      await tempDir.delete(recursive: true);
+    try {
+      if (tempDir.existsSync()) {
+        await tempDir.delete(recursive: true);
+      }
+    } catch (_) {
+      // Ignore transient Windows file lock from GetStorage flush on exit.
     }
   });
 
-  setUp(() {
-    Get.testMode = true;
-    Get.reset();
-  });
+  late GetStorage storage;
 
   Future<GetStorage> createTestStorage() async {
     containerCounter++;
@@ -47,10 +48,15 @@ void main() {
     return box;
   }
 
+  setUp(() async {
+    Get.testMode = true;
+    Get.reset();
+    storage = await createTestStorage();
+  });
+
   test(
     'TodoController preserves legacy stored todos and categorizes sections accurately',
     () async {
-      final storage = await createTestStorage();
       await storage.write('todos', [
         {'text': 'Legacy pending task', 'done': false},
         {'text': 'Legacy done task', 'done': true},
@@ -81,7 +87,6 @@ void main() {
   testWidgets(
     'Redesigned Tasks UI shows header, summary, sections, and supports add/toggle/delete without Hero errors',
     (tester) async {
-      final storage = await createTestStorage();
       final todoCtrl = Get.put(TodoController(storage: storage));
       Get.put(FinanceController(storage: storage));
       Get.put(BorrowedMoneyController(storage: storage));
@@ -107,10 +112,15 @@ void main() {
       expect(find.text('Productivity Summary'), findsOneWidget);
       expect(find.text("Today's Tasks"), findsOneWidget);
       expect(find.text('Upcoming Tasks'), findsOneWidget);
-      expect(find.text('Completed Tasks'), findsOneWidget);
       expect(find.text('Pay electricity bill'), findsOneWidget);
       expect(find.text('Plan sprint review'), findsOneWidget);
       expect(find.text('0%'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Completed Tasks'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Completed Tasks'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       // Add a new task via FAB
@@ -122,10 +132,15 @@ void main() {
         find.widgetWithText(TextField, 'Task Title *'),
         'Buy groceries',
       );
-      await tester.tap(find.text('High'));
-      await tester.tap(find.text('Shopping'));
-      await tester.tap(find.text('Today'));
-      await tester.tap(find.widgetWithText(FilledButton, 'Add Task'));
+      for (final target in [
+        find.text('High'),
+        find.text('Shopping'),
+        find.text('Today'),
+        find.widgetWithText(FilledButton, 'Add Task'),
+      ]) {
+        await tester.ensureVisible(target);
+        await tester.tap(target);
+      }
       await tester.pumpAndSettle();
 
       expect(todoCtrl.totalCount, 3);
@@ -135,6 +150,11 @@ void main() {
       todoCtrl.toggleTodo(todoCtrl.todos.first);
       await tester.pumpAndSettle();
       expect(todoCtrl.completedCount, 1);
+      await tester.scrollUntilVisible(
+        find.text('33%'),
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('33%'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },

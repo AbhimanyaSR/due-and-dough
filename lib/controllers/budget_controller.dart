@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:todo_app/controllers/auth_controller.dart';
@@ -6,6 +8,8 @@ import 'package:todo_app/controllers/money_to_receive_controller.dart';
 import 'package:todo_app/models/borrowed_money_model.dart';
 import 'package:todo_app/models/budget_model.dart';
 import 'package:todo_app/services/auth_backend.dart';
+import 'package:todo_app/services/local_auth_backend.dart';
+import 'package:todo_app/services/local_database.dart';
 
 class BudgetController extends GetxController {
   static String storageKeyFor(String? userId) =>
@@ -15,17 +19,30 @@ class BudgetController extends GetxController {
 
   final AuthBackend _backend;
   final GetStorage _storage;
+  final LocalDatabase _db;
 
   final budgets = <MonthlyBudget>[].obs;
   final isLoading = false.obs;
   final errorMessage = RxnString();
 
+  final Completer<void> _readyCompleter = Completer<void>();
+  bool _mutatedBeforeLoad = false;
+
   String? _activeUserId;
   int _idSequence = 0;
 
-  BudgetController({AuthBackend? backend, GetStorage? storage})
-    : _backend = backend ?? SupabaseAuthBackend(),
-      _storage = storage ?? GetStorage();
+  // TEMPORARILY DISABLED SUPABASE SYNC: Defaults to LocalAuthBackend + SQLite.
+  BudgetController({
+    AuthBackend? backend,
+    GetStorage? storage,
+    LocalDatabase? db,
+  }) : _db = db ?? LocalDatabase.instance,
+       _backend = backend ?? LocalAuthBackend(db: db ?? LocalDatabase.instance),
+       _storage = storage ?? GetStorage();
+
+  Future<void> get ready => _readyCompleter.future;
+
+  bool get _isLocalOnly => _backend is LocalAuthBackend;
 
   String _nextLocalId() =>
       'b_${DateTime.now().microsecondsSinceEpoch}_${_idSequence++}';
@@ -43,6 +60,7 @@ class BudgetController extends GetxController {
   }
 
   bool get _canSyncCloud =>
+      !_isLocalOnly &&
       _activeUserId != null &&
       _activeUserId!.isNotEmpty &&
       _backend.isAvailable &&
@@ -52,9 +70,40 @@ class BudgetController extends GetxController {
   void onInit() {
     super.onInit();
     _activeUserId = _currentAuthUserId;
-    _loadFromStorage(_activeUserId);
-    if (_canSyncCloud) {
-      syncForUser(_activeUserId!);
+    if (!_isLocalOnly) {
+      _loadFromStorage(_activeUserId);
+      if (_canSyncCloud) {
+        unawaited(syncForUser(_activeUserId!));
+      }
+      if (!_readyCompleter.isCompleted) {
+        _readyCompleter.complete();
+      }
+    } else {
+      _loadFromStorage(_activeUserId);
+      if (_db.isOpen) {
+        unawaited(loadFromDatabase());
+      } else if (!_readyCompleter.isCompleted) {
+        _readyCompleter.complete();
+      }
+    }
+  }
+
+  Future<void> loadFromDatabase() async {
+    try {
+      await _db.migrateFromGetStorageIfNeeded(_storage);
+      final loaded = await _db.fetchBudgets();
+      loaded.sort((a, b) => b.monthKey.compareTo(a.monthKey));
+      if (!_mutatedBeforeLoad) {
+        budgets.assignAll(loaded);
+      } else {
+        for (final b in budgets) {
+          await _db.upsertBudget(b);
+        }
+      }
+    } finally {
+      if (!_readyCompleter.isCompleted) {
+        _readyCompleter.complete();
+      }
     }
   }
 
@@ -69,16 +118,14 @@ class BudgetController extends GetxController {
   }
 
   void _persistToStorage() {
+    if (_isLocalOnly && _db.isOpen) return;
     _storage.write(
       storageKeyFor(_activeUserId),
       budgets.map((b) => b.toJson()).toList(),
     );
   }
 
-  MonthlyBudget? budgetForMonth(
-    DateTime month, {
-    String category = 'Overall',
-  }) {
+  MonthlyBudget? budgetForMonth(DateTime month, {String category = 'Overall'}) {
     final key = monthKeyFor(month);
     for (final b in budgets) {
       if (b.monthKey == key && b.category == category) return b;
@@ -131,6 +178,13 @@ class BudgetController extends GetxController {
   }
 
   Future<void> syncForUser(String userId) async {
+    if (_isLocalOnly) {
+      _activeUserId = userId;
+      if (_db.isOpen) {
+        await loadFromDatabase();
+      }
+      return;
+    }
     if (userId.trim().isEmpty) return;
     _activeUserId = userId;
     errorMessage.value = null;
@@ -224,7 +278,15 @@ class BudgetController extends GetxController {
       budgets.insert(0, nextBudget);
     }
     budgets.sort((a, b) => b.monthKey.compareTo(a.monthKey));
+    _mutatedBeforeLoad = true;
     _persistToStorage();
+
+    if (_isLocalOnly) {
+      if (_db.isOpen) {
+        await _db.upsertBudget(nextBudget);
+      }
+      return null;
+    }
 
     if (_canSyncCloud) {
       try {

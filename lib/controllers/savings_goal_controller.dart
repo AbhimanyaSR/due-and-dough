@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:todo_app/controllers/auth_controller.dart';
@@ -6,6 +8,8 @@ import 'package:todo_app/models/borrowed_money_model.dart';
 import 'package:todo_app/models/savings_goal_model.dart';
 import 'package:todo_app/models/wallet_model.dart';
 import 'package:todo_app/services/auth_backend.dart';
+import 'package:todo_app/services/local_auth_backend.dart';
+import 'package:todo_app/services/local_database.dart';
 
 class SavingsGoalController extends GetxController {
   static String goalsStorageKeyFor(String? userId) =>
@@ -20,18 +24,31 @@ class SavingsGoalController extends GetxController {
 
   final AuthBackend _backend;
   final GetStorage _storage;
+  final LocalDatabase _db;
 
   final goals = <SavingsGoal>[].obs;
   final contributions = <SavingsContribution>[].obs;
   final isLoading = false.obs;
   final errorMessage = RxnString();
 
+  final Completer<void> _readyCompleter = Completer<void>();
+  bool _mutatedBeforeLoad = false;
+
   String? _activeUserId;
   int _idSequence = 0;
 
-  SavingsGoalController({AuthBackend? backend, GetStorage? storage})
-    : _backend = backend ?? SupabaseAuthBackend(),
-      _storage = storage ?? GetStorage();
+  // TEMPORARILY DISABLED SUPABASE SYNC: Defaults to LocalAuthBackend + SQLite.
+  SavingsGoalController({
+    AuthBackend? backend,
+    GetStorage? storage,
+    LocalDatabase? db,
+  }) : _db = db ?? LocalDatabase.instance,
+       _backend = backend ?? LocalAuthBackend(db: db ?? LocalDatabase.instance),
+       _storage = storage ?? GetStorage();
+
+  Future<void> get ready => _readyCompleter.future;
+
+  bool get _isLocalOnly => _backend is LocalAuthBackend;
 
   String _nextLocalId(String prefix) =>
       '${prefix}_${DateTime.now().microsecondsSinceEpoch}_${_idSequence++}';
@@ -49,18 +66,17 @@ class SavingsGoalController extends GetxController {
   }
 
   bool get _canSyncCloud =>
+      !_isLocalOnly &&
       _activeUserId != null &&
       _activeUserId!.isNotEmpty &&
       _backend.isAvailable &&
       _currentAuthUserId == _activeUserId;
 
-  double get totalSaved => roundCurrency(
-    goals.fold<double>(0.0, (sum, g) => sum + g.currentAmount),
-  );
+  double get totalSaved =>
+      roundCurrency(goals.fold<double>(0.0, (sum, g) => sum + g.currentAmount));
 
-  double get totalTarget => roundCurrency(
-    goals.fold<double>(0.0, (sum, g) => sum + g.targetAmount),
-  );
+  double get totalTarget =>
+      roundCurrency(goals.fold<double>(0.0, (sum, g) => sum + g.targetAmount));
 
   int get completedCount => goals.where((g) => g.isCompleted).length;
 
@@ -80,9 +96,44 @@ class SavingsGoalController extends GetxController {
   void onInit() {
     super.onInit();
     _activeUserId = _currentAuthUserId;
-    _loadFromStorage(_activeUserId);
-    if (_canSyncCloud) {
-      syncForUser(_activeUserId!);
+    if (!_isLocalOnly) {
+      _loadFromStorage(_activeUserId);
+      if (_canSyncCloud) {
+        unawaited(syncForUser(_activeUserId!));
+      }
+      if (!_readyCompleter.isCompleted) {
+        _readyCompleter.complete();
+      }
+    } else {
+      _loadFromStorage(_activeUserId);
+      if (_db.isOpen) {
+        unawaited(loadFromDatabase());
+      } else if (!_readyCompleter.isCompleted) {
+        _readyCompleter.complete();
+      }
+    }
+  }
+
+  Future<void> loadFromDatabase() async {
+    try {
+      await _db.migrateFromGetStorageIfNeeded(_storage);
+      final loadedGoals = await _db.fetchSavingsGoals();
+      final loadedContribs = await _db.fetchSavingsContributions();
+      if (!_mutatedBeforeLoad) {
+        goals.assignAll(loadedGoals);
+        contributions.assignAll(loadedContribs);
+      } else {
+        for (final g in goals) {
+          await _db.upsertSavingsGoal(g);
+        }
+        for (final c in contributions) {
+          await _db.insertSavingsContribution(c);
+        }
+      }
+    } finally {
+      if (!_readyCompleter.isCompleted) {
+        _readyCompleter.complete();
+      }
     }
   }
 
@@ -107,6 +158,7 @@ class SavingsGoalController extends GetxController {
   }
 
   void _persistToStorage() {
+    if (_isLocalOnly && _db.isOpen) return;
     _storage.write(
       goalsStorageKeyFor(_activeUserId),
       goals.map((g) => g.toJson()).toList(),
@@ -118,6 +170,13 @@ class SavingsGoalController extends GetxController {
   }
 
   Future<void> syncForUser(String userId) async {
+    if (_isLocalOnly) {
+      _activeUserId = userId;
+      if (_db.isOpen) {
+        await loadFromDatabase();
+      }
+      return;
+    }
     if (userId.trim().isEmpty) return;
     _activeUserId = userId;
     errorMessage.value = null;
@@ -202,7 +261,15 @@ class SavingsGoalController extends GetxController {
     );
 
     goals.add(newGoal);
+    _mutatedBeforeLoad = true;
     _persistToStorage();
+
+    if (_isLocalOnly) {
+      if (_db.isOpen) {
+        await _db.upsertSavingsGoal(newGoal);
+      }
+      return null;
+    }
 
     if (_canSyncCloud) {
       try {
@@ -259,7 +326,15 @@ class SavingsGoalController extends GetxController {
       pendingSync: _activeUserId != null,
     );
     goals[index] = updated;
+    _mutatedBeforeLoad = true;
     _persistToStorage();
+
+    if (_isLocalOnly) {
+      if (_db.isOpen) {
+        await _db.upsertSavingsGoal(updated);
+      }
+      return null;
+    }
 
     if (_canSyncCloud) {
       try {
@@ -315,6 +390,7 @@ class SavingsGoalController extends GetxController {
       note: note.trim().isEmpty ? 'Savings allocation' : note.trim(),
     );
     contributions.insert(0, contribution);
+    _mutatedBeforeLoad = true;
     _persistToStorage();
 
     if (sourceWallet != null) {
@@ -326,6 +402,14 @@ class SavingsGoalController extends GetxController {
       if (wc != null) {
         await wc.adjustBalance(sourceWallet.id, -cleanAmount);
       }
+    }
+
+    if (_isLocalOnly) {
+      if (_db.isOpen) {
+        await _db.upsertSavingsGoal(updated);
+        await _db.insertSavingsContribution(contribution);
+      }
+      return null;
     }
 
     if (_canSyncCloud) {
@@ -357,7 +441,8 @@ class SavingsGoalController extends GetxController {
           _persistToStorage();
         }
       } catch (e) {
-        errorMessage.value = 'Contribution saved locally; cloud sync pending: $e';
+        errorMessage.value =
+            'Contribution saved locally; cloud sync pending: $e';
       }
     }
     return null;
@@ -389,7 +474,15 @@ class SavingsGoalController extends GetxController {
     if (index == -1) return;
     goals.removeAt(index);
     contributions.removeWhere((c) => c.goalId == goalId);
+    _mutatedBeforeLoad = true;
     _persistToStorage();
+
+    if (_isLocalOnly) {
+      if (_db.isOpen) {
+        await _db.deleteSavingsGoal(goalId);
+      }
+      return;
+    }
 
     if (_canSyncCloud) {
       try {

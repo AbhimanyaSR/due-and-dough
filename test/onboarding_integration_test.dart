@@ -81,7 +81,9 @@ void main() {
           date: now,
         );
 
-        final auth = Get.put(AuthController(backend: backend, storage: storage));
+        final auth = Get.put(
+          AuthController(backend: backend, storage: storage),
+        );
         final wallets = Get.put(
           WalletController(backend: backend, storage: storage),
         );
@@ -243,7 +245,9 @@ void main() {
     testWidgets(
       'OnboardingScreen saves to FinanceScreen, WalletsScreen, BudgetPlannerScreen, and SavingsGoalsScreen',
       (tester) async {
-        final auth = Get.put(AuthController(backend: backend, storage: storage));
+        final auth = Get.put(
+          AuthController(backend: backend, storage: storage),
+        );
         Get.put(FinanceController(storage: storage, backend: backend));
         Get.put(BorrowedMoneyController(storage: storage));
         Get.put(MoneyToReceiveController(storage: storage));
@@ -380,7 +384,9 @@ void main() {
     testWidgets(
       'Interactive UI supports editing wallet, updating budget, contributing/completing savings goal without creating expenses, and USD currency formatting',
       (tester) async {
-        final auth = Get.put(AuthController(backend: backend, storage: storage));
+        final auth = Get.put(
+          AuthController(backend: backend, storage: storage),
+        );
         final finance = Get.put(
           FinanceController(storage: storage, backend: backend),
         );
@@ -450,7 +456,10 @@ void main() {
         expect(goals.goals.first.currentAmount, 1500);
         expect(wallets.primaryWallet?.currentBalance, 500);
         expect(find.text('Completed'), findsOneWidget);
-        expect(budgets.budgetForMonth(DateTime.now())?.monthlyBudgetLimit, 3000);
+        expect(
+          budgets.budgetForMonth(DateTime.now())?.monthlyBudgetLimit,
+          3000,
+        );
         expect(tester.takeException(), isNull);
       },
     );

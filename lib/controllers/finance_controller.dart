@@ -9,6 +9,8 @@ import 'package:todo_app/controllers/wallet_controller.dart';
 import 'package:todo_app/models/borrowed_money_model.dart';
 import 'package:todo_app/models/finance_model.dart';
 import 'package:todo_app/services/auth_backend.dart';
+import 'package:todo_app/services/local_auth_backend.dart';
+import 'package:todo_app/services/local_database.dart';
 
 class FinanceController extends GetxController {
   final selectedMonth = DateTime(DateTime.now().year, DateTime.now().month).obs;
@@ -17,10 +19,23 @@ class FinanceController extends GetxController {
   final isSyncing = false.obs;
   final GetStorage _storage;
   final AuthBackend _backend;
+  final LocalDatabase _db;
 
-  FinanceController({GetStorage? storage, AuthBackend? backend})
-    : _storage = storage ?? GetStorage(),
-      _backend = backend ?? SupabaseAuthBackend();
+  final Completer<void> _readyCompleter = Completer<void>();
+  bool _mutatedBeforeLoad = false;
+
+  // TEMPORARILY DISABLED SUPABASE SYNC: Defaults to LocalAuthBackend + SQLite.
+  FinanceController({
+    GetStorage? storage,
+    AuthBackend? backend,
+    LocalDatabase? db,
+  }) : _storage = storage ?? GetStorage(),
+       _db = db ?? LocalDatabase.instance,
+       _backend = backend ?? LocalAuthBackend(db: db ?? LocalDatabase.instance);
+
+  Future<void> get ready => _readyCompleter.future;
+
+  bool get _isLocalOnly => _backend is LocalAuthBackend;
 
   String? get _currentAuthUserId {
     if (!Get.isRegistered<AuthController>()) return null;
@@ -46,24 +61,69 @@ class FinanceController extends GetxController {
         (e) => ExpenseEntry.fromJson(Map<String, dynamic>.from(e)),
       ),
     );
-    ever(
-      incomes,
-      (_) => _storage.write(
-        'finance_incomes',
-        incomes.map((e) => e.toJson()).toList(),
-      ),
-    );
-    ever(
-      expenses,
-      (_) => _storage.write(
-        'finance_expenses',
-        expenses.map((e) => e.toJson()).toList(),
-      ),
-    );
     super.onInit();
-    final uid = _currentAuthUserId;
-    if (uid != null && _backend.isAvailable) {
-      unawaited(syncTransactionsForUser(uid));
+    if (_db.isOpen) {
+      unawaited(loadFromDatabase());
+    } else {
+      if (!_readyCompleter.isCompleted) {
+        _readyCompleter.complete();
+      }
+      final uid = _currentAuthUserId;
+      if (!_isLocalOnly && uid != null && _backend.isAvailable) {
+        unawaited(syncTransactionsForUser(uid));
+      }
+    }
+  }
+
+  void _persistIncomesToStorage() {
+    _storage.write('finance_incomes', incomes.map((e) => e.toJson()).toList());
+  }
+
+  void _persistExpensesToStorage() {
+    _storage.write(
+      'finance_expenses',
+      expenses.map((e) => e.toJson()).toList(),
+    );
+  }
+
+  Future<void> loadFromDatabase() async {
+    try {
+      await _db.migrateFromGetStorageIfNeeded(_storage);
+      final data = await _db.fetchTransactions();
+      if (!_mutatedBeforeLoad) {
+        incomes.assignAll(data.incomes);
+        expenses.assignAll(data.expenses);
+      } else {
+        final existingIncomeIds = incomes.map((e) => e.id).toSet();
+        for (final inc in incomes) {
+          await _db.upsertIncome(inc);
+        }
+        incomes.assignAll(
+          [
+            ...incomes,
+            ...data.incomes.where((e) => !existingIncomeIds.contains(e.id)),
+          ]..sort((a, b) => b.date.compareTo(a.date)),
+        );
+
+        final existingExpenseIds = expenses.map((e) => e.id).toSet();
+        for (final exp in expenses) {
+          await _db.upsertExpense(exp);
+        }
+        expenses.assignAll(
+          [
+            ...expenses,
+            ...data.expenses.where((e) => !existingExpenseIds.contains(e.id)),
+          ]..sort((a, b) => b.date.compareTo(a.date)),
+        );
+      }
+      final uid = _currentAuthUserId;
+      if (!_isLocalOnly && uid != null && _backend.isAvailable) {
+        await syncTransactionsForUser(uid);
+      }
+    } finally {
+      if (!_readyCompleter.isCompleted) {
+        _readyCompleter.complete();
+      }
     }
   }
 
@@ -251,8 +311,7 @@ class FinanceController extends GetxController {
   }) {
     final cleanAmount = roundCurrency(amount);
     final wc = walletController ?? _walletController;
-    final resolvedWalletName =
-        walletName ?? wc?.resolveWalletName(walletId);
+    final resolvedWalletName = walletName ?? wc?.resolveWalletName(walletId);
     final entry = IncomeEntry(
       id: DateTime.now().microsecondsSinceEpoch.toString(),
       title: title,
@@ -264,13 +323,20 @@ class FinanceController extends GetxController {
           : null,
     );
     incomes.insert(0, entry);
+    _mutatedBeforeLoad = true;
+    if (_db.isOpen) {
+      _db.trackWrite(_db.upsertIncome(entry));
+    } else {
+      _persistIncomesToStorage();
+    }
 
     if (walletId != null && walletId.isNotEmpty && wc != null) {
       unawaited(wc.adjustBalance(walletId, cleanAmount));
     }
 
+    // TEMPORARILY DISABLED SUPABASE SYNC in local-only mode.
     final uid = _currentAuthUserId;
-    if (uid != null && _backend.isAvailable) {
+    if (!_isLocalOnly && uid != null && _backend.isAvailable) {
       unawaited(
         _backend
             .upsertTransaction(
@@ -304,8 +370,7 @@ class FinanceController extends GetxController {
   }) {
     final cleanAmount = roundCurrency(amount);
     final wc = walletController ?? _walletController;
-    final resolvedWalletName =
-        walletName ?? wc?.resolveWalletName(walletId);
+    final resolvedWalletName = walletName ?? wc?.resolveWalletName(walletId);
     final entry = ExpenseEntry(
       id: DateTime.now().microsecondsSinceEpoch.toString(),
       title: title,
@@ -318,13 +383,20 @@ class FinanceController extends GetxController {
           : null,
     );
     expenses.insert(0, entry);
+    _mutatedBeforeLoad = true;
+    if (_db.isOpen) {
+      _db.trackWrite(_db.upsertExpense(entry));
+    } else {
+      _persistExpensesToStorage();
+    }
 
     if (walletId != null && walletId.isNotEmpty && wc != null) {
       unawaited(wc.adjustBalance(walletId, -cleanAmount));
     }
 
+    // TEMPORARILY DISABLED SUPABASE SYNC in local-only mode.
     final uid = _currentAuthUserId;
-    if (uid != null && _backend.isAvailable) {
+    if (!_isLocalOnly && uid != null && _backend.isAvailable) {
       unawaited(
         _backend
             .upsertTransaction(
@@ -352,6 +424,12 @@ class FinanceController extends GetxController {
     if (idx == -1) return;
     final removed = incomes[idx];
     incomes.removeAt(idx);
+    _mutatedBeforeLoad = true;
+    if (_db.isOpen) {
+      _db.trackWrite(_db.deleteTransaction(id, txType: 'income'));
+    } else {
+      _persistIncomesToStorage();
+    }
 
     if (removed.walletId != null && removed.walletId!.isNotEmpty) {
       final wc = _walletController;
@@ -360,8 +438,9 @@ class FinanceController extends GetxController {
       }
     }
 
+    // TEMPORARILY DISABLED SUPABASE SYNC in local-only mode.
     final uid = _currentAuthUserId;
-    if (uid != null && _backend.isAvailable) {
+    if (!_isLocalOnly && uid != null && _backend.isAvailable) {
       unawaited(
         _backend
             .deleteTransactionByClientId(userId: uid, clientId: 'inc_$id')
@@ -375,6 +454,12 @@ class FinanceController extends GetxController {
     if (idx == -1) return;
     final removed = expenses[idx];
     expenses.removeAt(idx);
+    _mutatedBeforeLoad = true;
+    if (_db.isOpen) {
+      _db.trackWrite(_db.deleteTransaction(id, txType: 'expense'));
+    } else {
+      _persistExpensesToStorage();
+    }
 
     if (removed.walletId != null && removed.walletId!.isNotEmpty) {
       final wc = _walletController;
@@ -383,8 +468,9 @@ class FinanceController extends GetxController {
       }
     }
 
+    // TEMPORARILY DISABLED SUPABASE SYNC in local-only mode.
     final uid = _currentAuthUserId;
-    if (uid != null && _backend.isAvailable) {
+    if (!_isLocalOnly && uid != null && _backend.isAvailable) {
       unawaited(
         _backend
             .deleteTransactionByClientId(userId: uid, clientId: 'exp_$id')
@@ -396,7 +482,9 @@ class FinanceController extends GetxController {
   /// Merges remote Supabase `transactions` into local lists without overwriting
   /// or duplicating existing GetStorage records.
   Future<void> syncTransactionsForUser(String userId) async {
-    if (!_backend.isAvailable || _currentAuthUserId != userId) return;
+    if (_isLocalOnly || !_backend.isAvailable || _currentAuthUserId != userId) {
+      return;
+    }
     isSyncing.value = true;
     try {
       final remoteRows = await _backend.fetchTransactions(userId);

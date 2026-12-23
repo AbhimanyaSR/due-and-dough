@@ -39,6 +39,10 @@ dependencies:
   supabase_flutter: ^2.18.5
   google_sign_in: ^7.2.0
   image_picker: ^1.2.2
+  sqflite: ^2.4.2
+  sqflite_common_ffi: ^2.3.4
+  path: ^1.9.1
+  path_provider: ^2.1.5
 
 dev_dependencies:
   flutter_test:

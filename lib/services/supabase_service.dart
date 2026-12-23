@@ -3,6 +3,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:todo_app/config/supabase_config.dart';
 
 /// Centralized initialization and access point for Supabase.
+///
+/// NOTE (Local-Only Mode): Supabase initialization is temporarily disabled in
+/// `main.dart` and `SplashScreen` so the app runs completely offline without
+/// cloud authentication or remote database access. Keep this service intact
+/// for future re-enabling.
 class SupabaseService {
   SupabaseService._();
 

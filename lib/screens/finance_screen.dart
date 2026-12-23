@@ -4,6 +4,8 @@ import 'package:todo_app/controllers/borrowed_money_controller.dart';
 import 'package:todo_app/controllers/budget_controller.dart';
 import 'package:todo_app/controllers/finance_controller.dart';
 import 'package:todo_app/controllers/money_to_receive_controller.dart';
+import 'package:todo_app/controllers/recurring_transaction_controller.dart';
+import 'package:todo_app/controllers/reminder_controller.dart';
 import 'package:todo_app/controllers/savings_goal_controller.dart';
 import 'package:todo_app/controllers/wallet_controller.dart';
 import 'package:todo_app/models/borrowed_money_model.dart';
@@ -15,6 +17,9 @@ import 'package:todo_app/screens/budget_planner_screen.dart';
 import 'package:todo_app/screens/money_to_receive_detail_screen.dart';
 import 'package:todo_app/screens/money_to_receive_screen.dart';
 import 'package:todo_app/screens/profile/profile_screen.dart';
+import 'package:todo_app/screens/recurring_transactions_screen.dart';
+import 'package:todo_app/screens/reminders_screen.dart';
+import 'package:todo_app/screens/reports_screen.dart';
 import 'package:todo_app/screens/savings_goals_screen.dart';
 import 'package:todo_app/screens/wallets_screen.dart';
 import 'package:todo_app/widgets/auth_widgets.dart';
@@ -43,13 +48,11 @@ class FinanceScreen extends StatelessWidget {
       ? Get.find<MoneyToReceiveController>()
       : Get.put(MoneyToReceiveController());
 
-  final WalletController walletController =
-      Get.isRegistered<WalletController>()
+  final WalletController walletController = Get.isRegistered<WalletController>()
       ? Get.find<WalletController>()
       : Get.put(WalletController());
 
-  final BudgetController budgetController =
-      Get.isRegistered<BudgetController>()
+  final BudgetController budgetController = Get.isRegistered<BudgetController>()
       ? Get.find<BudgetController>()
       : Get.put(BudgetController());
 
@@ -57,6 +60,16 @@ class FinanceScreen extends StatelessWidget {
       Get.isRegistered<SavingsGoalController>()
       ? Get.find<SavingsGoalController>()
       : Get.put(SavingsGoalController());
+
+  final RecurringTransactionController recurringController =
+      Get.isRegistered<RecurringTransactionController>()
+      ? Get.find<RecurringTransactionController>()
+      : Get.put(RecurringTransactionController());
+
+  final ReminderController reminderController =
+      Get.isRegistered<ReminderController>()
+      ? Get.find<ReminderController>()
+      : Get.put(ReminderController());
 
   Future<void> _addEntry(BuildContext context, {required bool income}) async {
     final titleCtrl = TextEditingController();
@@ -128,7 +141,9 @@ class FinanceScreen extends StatelessWidget {
                     ),
                     validator: (v) {
                       final n = double.tryParse(v ?? '');
-                      return n == null || n <= 0 ? 'Enter a valid amount' : null;
+                      return n == null || n <= 0
+                          ? 'Enter a valid amount'
+                          : null;
                     },
                   ),
                   if (!income) ...[
@@ -140,7 +155,9 @@ class FinanceScreen extends StatelessWidget {
                         border: OutlineInputBorder(),
                       ),
                       items: categories
-                          .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                          .map(
+                            (c) => DropdownMenuItem(value: c, child: Text(c)),
+                          )
                           .toList(),
                       onChanged: (v) => setState(() => category = v ?? 'Other'),
                     ),
@@ -546,6 +563,44 @@ class FinanceScreen extends StatelessWidget {
               ),
             ],
           ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => Get.to(() => RecurringTransactionsScreen()),
+                  icon: const Icon(Icons.repeat_rounded, size: 18),
+                  label: Text(
+                    recurringController.dueItems().isNotEmpty
+                        ? 'Recurring (${recurringController.dueItems().length})'
+                        : 'Recurring',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => Get.to(() => RemindersScreen()),
+                  icon: const Icon(Icons.alarm_outlined, size: 18),
+                  label: Text(
+                    reminderController.pendingReminders.isNotEmpty
+                        ? 'Reminders (${reminderController.pendingReminders.length})'
+                        : 'Reminders',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: () => Get.to(() => ReportsScreen()),
+                  icon: const Icon(Icons.bar_chart_rounded, size: 18),
+                  label: const Text('Reports', overflow: TextOverflow.ellipsis),
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 20),
           _buildWalletsSection(context),
           const SizedBox(height: 18),
@@ -754,16 +809,14 @@ class FinanceScreen extends StatelessWidget {
             Expanded(
               child: Text(
                 'Wallets & Accounts (${wallets.length})',
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
               ),
             ),
             TextButton.icon(
-              onPressed: () => showWalletFormSheet(
-                context,
-                controller: walletController,
-              ),
+              onPressed: () =>
+                  showWalletFormSheet(context, controller: walletController),
               icon: const Icon(Icons.add, size: 18),
               label: const Text('Add'),
             ),
@@ -920,9 +973,7 @@ class FinanceScreen extends StatelessWidget {
     final limit = budget?.monthlyBudgetLimit ?? 0.0;
     final incomeTarget = budget?.monthlyIncomeTarget ?? 0.0;
     final remaining = roundCurrency(limit - actualSpent);
-    final usageRatio = limit <= 0
-        ? 0.0
-        : (actualSpent / limit).clamp(0.0, 1.0);
+    final usageRatio = limit <= 0 ? 0.0 : (actualSpent / limit).clamp(0.0, 1.0);
     final barColor = (limit > 0 && actualSpent > limit)
         ? Colors.red.shade600
         : (usageRatio >= 0.75 ? Colors.orange.shade700 : Colors.green.shade600);
@@ -936,9 +987,9 @@ class FinanceScreen extends StatelessWidget {
             Expanded(
               child: Text(
                 'Budget Planner • ${formatMonthName(month)}',
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
               ),
             ),
             TextButton(
@@ -1058,16 +1109,14 @@ class FinanceScreen extends StatelessWidget {
             Expanded(
               child: Text(
                 'Savings Goals (${goals.length})',
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
               ),
             ),
             TextButton.icon(
-              onPressed: () => showSavingsGoalFormSheet(
-                context,
-                controller: goalController,
-              ),
+              onPressed: () =>
+                  showSavingsGoalFormSheet(context, controller: goalController),
               icon: const Icon(Icons.add, size: 18),
               label: const Text('New'),
             ),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:todo_app/controllers/auth_controller.dart';
@@ -5,6 +7,8 @@ import 'package:todo_app/models/borrowed_money_model.dart';
 import 'package:todo_app/models/user_profile_model.dart';
 import 'package:todo_app/models/wallet_model.dart';
 import 'package:todo_app/services/auth_backend.dart';
+import 'package:todo_app/services/local_auth_backend.dart';
+import 'package:todo_app/services/local_database.dart';
 
 class WalletController extends GetxController {
   static String storageKeyFor(String? userId) =>
@@ -14,17 +18,30 @@ class WalletController extends GetxController {
 
   final AuthBackend _backend;
   final GetStorage _storage;
+  final LocalDatabase _db;
 
   final wallets = <WalletAccount>[].obs;
   final isLoading = false.obs;
   final errorMessage = RxnString();
 
+  final Completer<void> _readyCompleter = Completer<void>();
+  bool _mutatedBeforeLoad = false;
+
   String? _activeUserId;
   int _idSequence = 0;
 
-  WalletController({AuthBackend? backend, GetStorage? storage})
-    : _backend = backend ?? SupabaseAuthBackend(),
-      _storage = storage ?? GetStorage();
+  // TEMPORARILY DISABLED SUPABASE SYNC: Defaults to LocalAuthBackend + SQLite.
+  WalletController({
+    AuthBackend? backend,
+    GetStorage? storage,
+    LocalDatabase? db,
+  }) : _db = db ?? LocalDatabase.instance,
+       _backend = backend ?? LocalAuthBackend(db: db ?? LocalDatabase.instance),
+       _storage = storage ?? GetStorage();
+
+  Future<void> get ready => _readyCompleter.future;
+
+  bool get _isLocalOnly => _backend is LocalAuthBackend;
 
   String _nextLocalId() =>
       'w_${DateTime.now().microsecondsSinceEpoch}_${_idSequence++}';
@@ -42,6 +59,7 @@ class WalletController extends GetxController {
   }
 
   bool get _canSyncCloud =>
+      !_isLocalOnly &&
       _activeUserId != null &&
       _activeUserId!.isNotEmpty &&
       _backend.isAvailable &&
@@ -77,9 +95,40 @@ class WalletController extends GetxController {
   void onInit() {
     super.onInit();
     _activeUserId = _currentAuthUserId;
-    _loadFromStorage(_activeUserId);
-    if (_canSyncCloud) {
-      syncForUser(_activeUserId!);
+    if (!_isLocalOnly) {
+      _loadFromStorage(_activeUserId);
+      if (_canSyncCloud) {
+        unawaited(syncForUser(_activeUserId!));
+      }
+      if (!_readyCompleter.isCompleted) {
+        _readyCompleter.complete();
+      }
+    } else {
+      _loadFromStorage(_activeUserId);
+      if (_db.isOpen) {
+        unawaited(loadFromDatabase());
+      } else if (!_readyCompleter.isCompleted) {
+        _readyCompleter.complete();
+      }
+    }
+  }
+
+  Future<void> loadFromDatabase() async {
+    try {
+      await _db.migrateFromGetStorageIfNeeded(_storage);
+      final loaded = await _db.fetchWallets();
+      _sortWallets(loaded);
+      if (!_mutatedBeforeLoad) {
+        wallets.assignAll(loaded);
+      } else {
+        for (final w in wallets) {
+          await _db.upsertWallet(w);
+        }
+      }
+    } finally {
+      if (!_readyCompleter.isCompleted) {
+        _readyCompleter.complete();
+      }
     }
   }
 
@@ -94,6 +143,7 @@ class WalletController extends GetxController {
   }
 
   void _persistToStorage() {
+    if (_isLocalOnly && _db.isOpen) return;
     _storage.write(
       storageKeyFor(_activeUserId),
       wallets.map((w) => w.toJson()).toList(),
@@ -108,6 +158,13 @@ class WalletController extends GetxController {
   }
 
   Future<void> syncForUser(String userId) async {
+    if (_isLocalOnly) {
+      _activeUserId = userId;
+      if (_db.isOpen) {
+        await loadFromDatabase();
+      }
+      return;
+    }
     if (userId.trim().isEmpty) return;
     _activeUserId = userId;
     errorMessage.value = null;
@@ -211,7 +268,17 @@ class WalletController extends GetxController {
     updatedList.add(newWallet);
     _sortWallets(updatedList);
     wallets.assignAll(updatedList);
+    _mutatedBeforeLoad = true;
     _persistToStorage();
+
+    if (_isLocalOnly) {
+      if (_db.isOpen) {
+        for (final w in wallets) {
+          await _db.upsertWallet(w);
+        }
+      }
+      return null;
+    }
 
     if (_canSyncCloud) {
       try {
@@ -288,7 +355,17 @@ class WalletController extends GetxController {
     updatedList[index] = updated;
     _sortWallets(updatedList);
     wallets.assignAll(updatedList);
+    _mutatedBeforeLoad = true;
     _persistToStorage();
+
+    if (_isLocalOnly) {
+      if (_db.isOpen) {
+        for (final w in wallets) {
+          await _db.upsertWallet(w);
+        }
+      }
+      return null;
+    }
 
     if (_canSyncCloud) {
       try {
@@ -333,7 +410,15 @@ class WalletController extends GetxController {
       pendingSync: _activeUserId != null,
     );
     wallets[index] = updated;
+    _mutatedBeforeLoad = true;
     _persistToStorage();
+
+    if (_isLocalOnly) {
+      if (_db.isOpen) {
+        await _db.upsertWallet(updated);
+      }
+      return;
+    }
 
     if (_canSyncCloud) {
       try {
@@ -341,7 +426,9 @@ class WalletController extends GetxController {
           userId: _activeUserId!,
           wallet: updated,
         );
-        final latestIdx = wallets.indexWhere((w) => w.id == saved.id || w.id == updated.id);
+        final latestIdx = wallets.indexWhere(
+          (w) => w.id == saved.id || w.id == updated.id,
+        );
         if (latestIdx != -1) {
           wallets[latestIdx] = saved.copyWith(pendingSync: false);
           _persistToStorage();
@@ -361,7 +448,18 @@ class WalletController extends GetxController {
     if (removed.isPrimary && wallets.isNotEmpty) {
       wallets[0] = wallets[0].copyWith(isPrimary: true, pendingSync: true);
     }
+    _mutatedBeforeLoad = true;
     _persistToStorage();
+
+    if (_isLocalOnly) {
+      if (_db.isOpen) {
+        await _db.deleteWallet(walletId);
+        if (wallets.isNotEmpty) {
+          await _db.upsertWallet(wallets[0]);
+        }
+      }
+      return;
+    }
 
     if (_canSyncCloud) {
       try {

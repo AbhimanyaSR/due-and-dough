@@ -102,8 +102,9 @@ Future<void> showWalletFormSheet(
                     hintText: 'e.g. Cash Wallet, HDFC Savings',
                     border: OutlineInputBorder(),
                   ),
-                  validator: (v) =>
-                      v == null || v.trim().isEmpty ? 'Enter an account name' : null,
+                  validator: (v) => v == null || v.trim().isEmpty
+                      ? 'Enter an account name'
+                      : null,
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
@@ -362,8 +363,9 @@ Future<void> showSavingsGoalFormSheet(
                     hintText: 'e.g. Emergency Fund',
                     border: OutlineInputBorder(),
                   ),
-                  validator: (v) =>
-                      v == null || v.trim().isEmpty ? 'Enter a goal name' : null,
+                  validator: (v) => v == null || v.trim().isEmpty
+                      ? 'Enter a goal name'
+                      : null,
                 ),
                 const SizedBox(height: 12),
                 TextFormField(

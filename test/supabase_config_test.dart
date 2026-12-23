@@ -4,18 +4,21 @@ import 'package:todo_app/services/supabase_service.dart';
 
 void main() {
   group('SupabaseConfig validation', () {
-    test('reports missing SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY clearly', () {
-      final err = SupabaseConfig.validateConfiguration(
-        urlOverride: '',
-        publishableKeyOverride: '',
-      );
+    test(
+      'reports missing SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY clearly',
+      () {
+        final err = SupabaseConfig.validateConfiguration(
+          urlOverride: '',
+          publishableKeyOverride: '',
+        );
 
-      expect(err, isNotNull);
-      expect(err, contains('SUPABASE_URL'));
-      expect(err, contains('SUPABASE_PUBLISHABLE_KEY'));
-      expect(err, contains('config/supabase.local.json'));
-      expect(err, contains('Offline features remain available'));
-    });
+        expect(err, isNotNull);
+        expect(err, contains('SUPABASE_URL'));
+        expect(err, contains('SUPABASE_PUBLISHABLE_KEY'));
+        expect(err, contains('config/supabase.local.json'));
+        expect(err, contains('Offline features remain available'));
+      },
+    );
 
     test('detects template placeholders as unconfigured', () {
       final err = SupabaseConfig.validateConfiguration(
@@ -28,7 +31,9 @@ void main() {
       expect(err, contains('SUPABASE_URL'));
       expect(err, contains('SUPABASE_PUBLISHABLE_KEY'));
       expect(
-        SupabaseConfig.isPlaceholderValue('YOUR_WEB_CLIENT_ID.apps.googleusercontent.com'),
+        SupabaseConfig.isPlaceholderValue(
+          'YOUR_WEB_CLIENT_ID.apps.googleusercontent.com',
+        ),
         isTrue,
       );
       expect(
@@ -57,23 +62,32 @@ void main() {
     });
 
     test('defaults AUTH_REDIRECT_URL when not overridden', () {
-      expect(
-        SupabaseConfig.authRedirectUrl,
-        isNotEmpty,
-      );
+      expect(SupabaseConfig.authRedirectUrl, isNotEmpty);
     });
 
-    test('reads compile-time --dart-define values when expectation flag is set', () {
-      const expectConfigured = bool.fromEnvironment('EXPECT_CONFIGURED');
-      if (!expectConfigured) return;
+    test(
+      'reads compile-time --dart-define values when expectation flag is set',
+      () {
+        const expectConfigured = bool.fromEnvironment('EXPECT_CONFIGURED');
+        if (!expectConfigured) return;
 
-      expect(SupabaseConfig.supabaseUrl, 'https://demo.supabase.co');
-      expect(SupabaseConfig.supabasePublishableKey, 'sb_publishable_demo_key');
-      expect(SupabaseConfig.googleWebClientId, 'demo.apps.googleusercontent.com');
-      expect(SupabaseConfig.authRedirectUrl, 'com.example.todoapp://login-callback');
-      expect(SupabaseConfig.isConfigured, isTrue);
-      expect(SupabaseConfig.isGoogleSignInConfigured, isTrue);
-    });
+        expect(SupabaseConfig.supabaseUrl, 'https://demo.supabase.co');
+        expect(
+          SupabaseConfig.supabasePublishableKey,
+          'sb_publishable_demo_key',
+        );
+        expect(
+          SupabaseConfig.googleWebClientId,
+          'demo.apps.googleusercontent.com',
+        );
+        expect(
+          SupabaseConfig.authRedirectUrl,
+          'com.example.todoapp://login-callback',
+        );
+        expect(SupabaseConfig.isConfigured, isTrue);
+        expect(SupabaseConfig.isGoogleSignInConfigured, isTrue);
+      },
+    );
 
     test('reads values from --dart-define-from-file JSON when enabled', () {
       const expectExample = bool.fromEnvironment('EXPECT_EXAMPLE_FILE');
@@ -100,20 +114,26 @@ void main() {
   });
 
   group('SupabaseService offline-safe startup', () {
-    test('initialize returns false and sets clear error when credentials missing', () async {
-      final ok = await SupabaseService.instance.initialize(
-        urlOverride: '',
-        publishableKeyOverride: '',
-      );
+    test(
+      'initialize returns false and sets clear error when credentials missing',
+      () async {
+        final ok = await SupabaseService.instance.initialize(
+          urlOverride: '',
+          publishableKeyOverride: '',
+        );
 
-      expect(ok, isFalse);
-      expect(SupabaseService.instance.isInitialized, isFalse);
-      expect(SupabaseService.instance.initializationError, isNotNull);
-      expect(SupabaseService.instance.initializationError, contains('SUPABASE_URL'));
-      expect(
-        SupabaseService.instance.initializationError,
-        contains('SUPABASE_PUBLISHABLE_KEY'),
-      );
-    });
+        expect(ok, isFalse);
+        expect(SupabaseService.instance.isInitialized, isFalse);
+        expect(SupabaseService.instance.initializationError, isNotNull);
+        expect(
+          SupabaseService.instance.initializationError,
+          contains('SUPABASE_URL'),
+        );
+        expect(
+          SupabaseService.instance.initializationError,
+          contains('SUPABASE_PUBLISHABLE_KEY'),
+        );
+      },
+    );
   });
 }

@@ -1,16 +1,26 @@
+import 'dart:async';
+
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:todo_app/models/borrowed_money_model.dart';
+import 'package:todo_app/services/local_database.dart';
 
 class BorrowedMoneyController extends GetxController {
   static const String storageKey = 'borrowed_money_by_month';
 
   final GetStorage _storage;
+  final LocalDatabase _db;
   final entries = <BorrowedMoneyEntry>[].obs;
   int _idSequence = 0;
 
-  BorrowedMoneyController({GetStorage? storage})
-    : _storage = storage ?? GetStorage();
+  final Completer<void> _readyCompleter = Completer<void>();
+  bool _mutatedBeforeLoad = false;
+
+  BorrowedMoneyController({GetStorage? storage, LocalDatabase? db})
+    : _storage = storage ?? GetStorage(),
+      _db = db ?? LocalDatabase.instance;
+
+  Future<void> get ready => _readyCompleter.future;
 
   String _nextId() =>
       '${DateTime.now().microsecondsSinceEpoch}_${_idSequence++}';
@@ -19,7 +29,44 @@ class BorrowedMoneyController extends GetxController {
   void onInit() {
     super.onInit();
     _loadFromStorage();
-    ever(entries, (_) => _persistToStorage());
+    if (_db.isOpen) {
+      unawaited(loadFromDatabase());
+    } else if (!_readyCompleter.isCompleted) {
+      _readyCompleter.complete();
+    }
+  }
+
+  void _persistToStorage() {
+    final Map<String, List<Map<String, dynamic>>> grouped = {};
+    for (final entry in entries) {
+      final key = entry.monthKey;
+      grouped.putIfAbsent(key, () => []).add(entry.toJson());
+    }
+    _storage.write(storageKey, grouped);
+  }
+
+  Future<void> loadFromDatabase() async {
+    try {
+      await _db.migrateFromGetStorageIfNeeded(_storage);
+      final dbEntries = await _db.fetchBorrowedEntries();
+      if (!_mutatedBeforeLoad) {
+        entries.assignAll(dbEntries);
+      } else {
+        final existingIds = entries.map((e) => e.id).toSet();
+        for (final entry in entries) {
+          await _db.upsertBorrowedEntry(entry);
+        }
+        final merged = [
+          ...entries,
+          ...dbEntries.where((e) => !existingIds.contains(e.id)),
+        ]..sort((a, b) => b.borrowedDate.compareTo(a.borrowedDate));
+        entries.assignAll(merged);
+      }
+    } finally {
+      if (!_readyCompleter.isCompleted) {
+        _readyCompleter.complete();
+      }
+    }
   }
 
   void _loadFromStorage() {
@@ -42,15 +89,6 @@ class BorrowedMoneyController extends GetxController {
 
     loaded.sort((a, b) => b.borrowedDate.compareTo(a.borrowedDate));
     entries.assignAll(loaded);
-  }
-
-  void _persistToStorage() {
-    final Map<String, List<Map<String, dynamic>>> grouped = {};
-    for (final entry in entries) {
-      final key = entry.monthKey;
-      grouped.putIfAbsent(key, () => []).add(entry.toJson());
-    }
-    _storage.write(storageKey, grouped);
   }
 
   DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
@@ -203,6 +241,12 @@ class BorrowedMoneyController extends GetxController {
     final updated = [...entries, entry]
       ..sort((a, b) => b.borrowedDate.compareTo(a.borrowedDate));
     entries.assignAll(updated);
+    _mutatedBeforeLoad = true;
+    if (_db.isOpen) {
+      _db.trackWrite(_db.upsertBorrowedEntry(entry));
+    } else {
+      _persistToStorage();
+    }
     return null;
   }
 
@@ -253,11 +297,23 @@ class BorrowedMoneyController extends GetxController {
     updated[index] = updatedEntry;
     updated.sort((a, b) => b.borrowedDate.compareTo(a.borrowedDate));
     entries.assignAll(updated);
+    _mutatedBeforeLoad = true;
+    if (_db.isOpen) {
+      _db.trackWrite(_db.upsertBorrowedEntry(updatedEntry));
+    } else {
+      _persistToStorage();
+    }
     return null;
   }
 
   void deleteBorrowed(String id) {
     entries.removeWhere((e) => e.id == id);
+    _mutatedBeforeLoad = true;
+    if (_db.isOpen) {
+      _db.trackWrite(_db.deleteBorrowedEntry(id));
+    } else {
+      _persistToStorage();
+    }
   }
 
   String? addRepayment({
@@ -303,7 +359,14 @@ class BorrowedMoneyController extends GetxController {
     final updatedRepayments = [repayment, ...existing.repayments]
       ..sort((a, b) => b.date.compareTo(a.date));
 
-    entries[index] = existing.copyWith(repayments: updatedRepayments);
+    final updatedEntry = existing.copyWith(repayments: updatedRepayments);
+    entries[index] = updatedEntry;
+    _mutatedBeforeLoad = true;
+    if (_db.isOpen) {
+      _db.trackWrite(_db.upsertBorrowedEntry(updatedEntry));
+    } else {
+      _persistToStorage();
+    }
     return null;
   }
 
@@ -318,6 +381,13 @@ class BorrowedMoneyController extends GetxController {
     final updatedRepayments = existing.repayments
         .where((r) => r.id != repaymentId)
         .toList();
-    entries[index] = existing.copyWith(repayments: updatedRepayments);
+    final updatedEntry = existing.copyWith(repayments: updatedRepayments);
+    entries[index] = updatedEntry;
+    _mutatedBeforeLoad = true;
+    if (_db.isOpen) {
+      _db.trackWrite(_db.upsertBorrowedEntry(updatedEntry));
+    } else {
+      _persistToStorage();
+    }
   }
 }
