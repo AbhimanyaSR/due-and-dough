@@ -39,7 +39,19 @@ app.*.symbols
 # Obfuscation related
 app.*.map.json
 
+# Local environment / dart-define secrets (never commit real credentials)
+.env
+.env.*
+!.env.example
+config/*.local.json
+!config/*.example.json
+
 # Android Studio will place build artifacts here
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Node.js dependencies
+node_modules/
+
+supabase/.temp/

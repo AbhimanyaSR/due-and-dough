@@ -1,83 +1,122 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:todo_app/controllers/auth_controller.dart';
+import 'package:todo_app/controllers/migration_controller.dart';
 import 'package:todo_app/controllers/todo_controller.dart';
+import 'package:todo_app/screens/borrowed_money_screen.dart';
+import 'package:todo_app/screens/finance_screen.dart';
+import 'package:todo_app/screens/money_to_receive_screen.dart';
+import 'package:todo_app/screens/tasks_screen.dart';
 import 'package:todo_app/screens/todo_screen.dart';
+import 'package:todo_app/widgets/migration_prompt_dialog.dart';
 
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
   @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  static const Color _primaryPurple = Color(0xFF6C4CE0);
+  final RxInt _tabIndex = 0.obs;
+  bool _checkedMigration = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!Get.isRegistered<TodoController>()) {
+      Get.put(TodoController());
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkLocalMigration());
+  }
+
+  Future<void> _checkLocalMigration() async {
+    if (!mounted || _checkedMigration) return;
+    _checkedMigration = true;
+
+    if (!Get.isRegistered<AuthController>()) return;
+    final auth = Get.find<AuthController>();
+    final userId = auth.session.value?.userId;
+    if (userId == null) return;
+
+    final migration = Get.isRegistered<MigrationController>()
+        ? Get.find<MigrationController>()
+        : Get.put(MigrationController(), permanent: true);
+
+    final shouldPrompt = await migration.shouldPromptMigration(userId);
+    if (shouldPrompt && mounted) {
+      await showLocalDataMigrationDialog(
+        context,
+        userId: userId,
+        migrationController: migration,
+      );
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final TodoController todoController = Get.put(TodoController());
-
-    return Scaffold(
-      appBar: AppBar(title: Text("To do List")),
-
-      floatingActionButton: FloatingActionButton(
-        child: Icon(Icons.add),
-        onPressed: () {
-          
-          Get.to(() => TodoScreen(index: null));
-        },
-      ),
-
-      body: Obx(
-        () => ListView.separated(
-          itemCount: todoController.todos.length,
-          separatorBuilder: (_, __) => Divider(),
-          itemBuilder: (context, index) {
-            final todo = todoController.todos[index];
-
-            return Dismissible(
-              key: UniqueKey(),
-
-              onDismissed: (_) {
-                final removed = todoController.todos[index];
-                todoController.todos.removeAt(index);
-
-                Get.snackbar(
-                  'Task Removed',
-                  'The task "${removed.text}" was removed.',
-                  mainButton: TextButton(
-                    onPressed: () {
-                      // Insert back (undo)
-                      todoController.todos.insert(index, removed);
-                      if (Get.isSnackbarOpen) Get.back();
-                    },
-                    child: Text('Undo'),
-                  ),
-                );
-              },
-
-              child: ListTile(
-                title: Text(
-                  todo.text,
-                  style: todo.done
-                      ? TextStyle(
-                          color: Colors.red,
-                          decoration: TextDecoration.lineThrough,
-                        )
-                      : TextStyle(color: Colors.black),
+    return Obx(
+      () => Scaffold(
+        floatingActionButton: _tabIndex.value == 0
+            ? FloatingActionButton.extended(
+                heroTag: 'homeTodoFab',
+                backgroundColor: _primaryPurple,
+                foregroundColor: Colors.white,
+                elevation: 3,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
                 ),
-
-                // Tap to edit
-                onTap: () {
-                  Get.to(() => TodoScreen(index: index));
-                },
-
-                leading: Checkbox(
-                  value: todo.done,
-                  onChanged: (value) {
-                   var changed = todoController.todos[index];
-                    changed.done = value!;
-                    todoController.todos[index] = changed;
-                  },
+                icon: const Icon(Icons.add),
+                label: const Text(
+                  'Add Task',
+                  style: TextStyle(fontWeight: FontWeight.w600),
                 ),
-
-                trailing: Icon(Icons.chevron_right),
+                onPressed: () => Get.to(() => const TodoScreen(index: null)),
+              )
+            : null,
+        body: IndexedStack(
+          index: _tabIndex.value,
+          children: [
+            const TasksScreen(),
+            FinanceScreen(
+              onOpenBorrowedTab: () => _tabIndex.value = 2,
+              onOpenReceiveTab: () => _tabIndex.value = 3,
+            ),
+            const BorrowedMoneyScreen(),
+            const MoneyToReceiveScreen(),
+          ],
+        ),
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: _tabIndex.value,
+          backgroundColor: Colors.white,
+          indicatorColor: const Color(0xFFEDE8FA),
+          onDestinationSelected: (index) => _tabIndex.value = index,
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.check_circle_outline),
+              selectedIcon: Icon(Icons.check_circle, color: _primaryPurple),
+              label: 'Tasks',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.account_balance_wallet_outlined),
+              selectedIcon: Icon(
+                Icons.account_balance_wallet,
+                color: _primaryPurple,
               ),
-            );
-          },
+              label: 'Finance',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.handshake_outlined),
+              selectedIcon: Icon(Icons.handshake, color: _primaryPurple),
+              label: 'Borrowed',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.call_received_outlined),
+              selectedIcon: Icon(Icons.call_received, color: _primaryPurple),
+              label: 'Receive',
+            ),
+          ],
         ),
       ),
     );

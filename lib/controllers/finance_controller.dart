@@ -1,0 +1,480 @@
+import 'dart:async';
+
+import 'package:get/get.dart';
+import 'package:get_storage/get_storage.dart';
+import 'package:todo_app/controllers/auth_controller.dart';
+import 'package:todo_app/controllers/borrowed_money_controller.dart';
+import 'package:todo_app/controllers/money_to_receive_controller.dart';
+import 'package:todo_app/controllers/wallet_controller.dart';
+import 'package:todo_app/models/borrowed_money_model.dart';
+import 'package:todo_app/models/finance_model.dart';
+import 'package:todo_app/services/auth_backend.dart';
+
+class FinanceController extends GetxController {
+  final selectedMonth = DateTime(DateTime.now().year, DateTime.now().month).obs;
+  final incomes = <IncomeEntry>[].obs;
+  final expenses = <ExpenseEntry>[].obs;
+  final isSyncing = false.obs;
+  final GetStorage _storage;
+  final AuthBackend _backend;
+
+  FinanceController({GetStorage? storage, AuthBackend? backend})
+    : _storage = storage ?? GetStorage(),
+      _backend = backend ?? SupabaseAuthBackend();
+
+  String? get _currentAuthUserId {
+    if (!Get.isRegistered<AuthController>()) return null;
+    return Get.find<AuthController>().session.value?.userId;
+  }
+
+  WalletController? get _walletController =>
+      Get.isRegistered<WalletController>()
+      ? Get.find<WalletController>()
+      : null;
+
+  @override
+  void onInit() {
+    final savedIncome = _storage.read<List>('finance_incomes') ?? [];
+    final savedExpenses = _storage.read<List>('finance_expenses') ?? [];
+    incomes.assignAll(
+      savedIncome.map(
+        (e) => IncomeEntry.fromJson(Map<String, dynamic>.from(e)),
+      ),
+    );
+    expenses.assignAll(
+      savedExpenses.map(
+        (e) => ExpenseEntry.fromJson(Map<String, dynamic>.from(e)),
+      ),
+    );
+    ever(
+      incomes,
+      (_) => _storage.write(
+        'finance_incomes',
+        incomes.map((e) => e.toJson()).toList(),
+      ),
+    );
+    ever(
+      expenses,
+      (_) => _storage.write(
+        'finance_expenses',
+        expenses.map((e) => e.toJson()).toList(),
+      ),
+    );
+    super.onInit();
+    final uid = _currentAuthUserId;
+    if (uid != null && _backend.isAvailable) {
+      unawaited(syncTransactionsForUser(uid));
+    }
+  }
+
+  bool sameMonth(DateTime date, DateTime month) =>
+      date.year == month.year && date.month == month.month;
+
+  void previousMonth() {
+    final m = selectedMonth.value;
+    selectedMonth.value = DateTime(m.year, m.month - 1);
+  }
+
+  void nextMonth() {
+    final m = selectedMonth.value;
+    selectedMonth.value = DateTime(m.year, m.month + 1);
+  }
+
+  void setMonth(DateTime month) {
+    selectedMonth.value = DateTime(month.year, month.month);
+  }
+
+  /// Earned income for [month]. Borrowed money and unreturned lent money are excluded.
+  double incomeFor(DateTime month) => roundCurrency(
+    incomes
+        .where((e) => sameMonth(e.date, month))
+        .fold<double>(0.0, (s, e) => s + e.amount),
+  );
+
+  /// Total received income for [month] including actual repayments received from lent money.
+  /// Money given to others is never counted as income; only repaid amounts are included.
+  double receivedIncomeFor(
+    DateTime month, [
+    MoneyToReceiveController? receiveController,
+  ]) => roundCurrency(
+    incomeFor(month) + (receiveController?.receivedFor(month) ?? 0.0),
+  );
+
+  double expensesFor(DateTime month) => roundCurrency(
+    expenses
+        .where((e) => sameMonth(e.date, month))
+        .fold<double>(0.0, (s, e) => s + e.amount),
+  );
+
+  /// Earned balance (Income - Expenses) without borrowed/lent cash flow.
+  double balanceFor(DateTime month) =>
+      roundCurrency(incomeFor(month) - expensesFor(month));
+
+  /// Cash Balance = Income + Borrowed Received + Lent Repayments Received - Expenses - Borrowed Repayments - Money Lent
+  double cashBalanceFor(
+    DateTime month, {
+    required double borrowedReceived,
+    required double repayments,
+    double lentGiven = 0.0,
+    double lentReceived = 0.0,
+  }) {
+    return roundCurrency(
+      incomeFor(month) +
+          borrowedReceived +
+          lentReceived -
+          expensesFor(month) -
+          repayments -
+          lentGiven,
+    );
+  }
+
+  /// Net Available Balance = Cash Balance - Pending Borrowed Amount
+  double netAvailableBalanceFor(
+    DateTime month, {
+    required double borrowedReceived,
+    required double repayments,
+    required double pendingBorrowed,
+    double lentGiven = 0.0,
+    double lentReceived = 0.0,
+  }) {
+    return roundCurrency(
+      cashBalanceFor(
+            month,
+            borrowedReceived: borrowedReceived,
+            repayments: repayments,
+            lentGiven: lentGiven,
+            lentReceived: lentReceived,
+          ) -
+          pendingBorrowed,
+    );
+  }
+
+  double cashBalanceWithBorrowed(
+    DateTime month,
+    BorrowedMoneyController borrowedController,
+  ) {
+    return cashBalanceFor(
+      month,
+      borrowedReceived: borrowedController.borrowedFor(month),
+      repayments: borrowedController.repaymentsFor(month),
+    );
+  }
+
+  double netAvailableBalanceWithBorrowed(
+    DateTime month,
+    BorrowedMoneyController borrowedController,
+  ) {
+    return netAvailableBalanceFor(
+      month,
+      borrowedReceived: borrowedController.borrowedFor(month),
+      repayments: borrowedController.repaymentsFor(month),
+      pendingBorrowed: borrowedController.pendingBorrowedAsOf(month),
+    );
+  }
+
+  double cashBalanceWithTracking(
+    DateTime month, {
+    required BorrowedMoneyController borrowedController,
+    required MoneyToReceiveController receiveController,
+  }) {
+    return cashBalanceFor(
+      month,
+      borrowedReceived: borrowedController.borrowedFor(month),
+      repayments: borrowedController.repaymentsFor(month),
+      lentGiven: receiveController.givenFor(month),
+      lentReceived: receiveController.receivedFor(month),
+    );
+  }
+
+  double netAvailableBalanceWithTracking(
+    DateTime month, {
+    required BorrowedMoneyController borrowedController,
+    required MoneyToReceiveController receiveController,
+  }) {
+    return netAvailableBalanceFor(
+      month,
+      borrowedReceived: borrowedController.borrowedFor(month),
+      repayments: borrowedController.repaymentsFor(month),
+      pendingBorrowed: borrowedController.pendingBorrowedAsOf(month),
+      lentGiven: receiveController.givenFor(month),
+      lentReceived: receiveController.receivedFor(month),
+    );
+  }
+
+  /// Returns all distinct months that have income, expense, borrowed, or lent history.
+  List<DateTime> availableHistoryMonths([
+    BorrowedMoneyController? borrowedController,
+    MoneyToReceiveController? receiveController,
+  ]) {
+    final months = <String, DateTime>{};
+    void addDate(DateTime d) {
+      final normalized = DateTime(d.year, d.month);
+      months[monthKeyFor(normalized)] = normalized;
+    }
+
+    addDate(DateTime.now());
+    addDate(selectedMonth.value);
+    for (final i in incomes) {
+      addDate(i.date);
+    }
+    for (final e in expenses) {
+      addDate(e.date);
+    }
+    if (borrowedController != null) {
+      for (final b in borrowedController.entries) {
+        addDate(b.borrowedDate);
+        for (final r in b.repayments) {
+          addDate(r.date);
+        }
+      }
+    }
+    if (receiveController != null) {
+      for (final entry in receiveController.entries) {
+        addDate(entry.givenDate);
+        for (final p in entry.repayments) {
+          addDate(p.date);
+        }
+      }
+    }
+
+    final sorted = months.values.toList()..sort((a, b) => b.compareTo(a));
+    return sorted;
+  }
+
+  void addIncome({
+    required String title,
+    required double amount,
+    required DateTime date,
+    String? walletId,
+    String? walletName,
+    WalletController? walletController,
+  }) {
+    final cleanAmount = roundCurrency(amount);
+    final wc = walletController ?? _walletController;
+    final resolvedWalletName =
+        walletName ?? wc?.resolveWalletName(walletId);
+    final entry = IncomeEntry(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      title: title,
+      amount: cleanAmount,
+      date: date,
+      walletId: walletId,
+      walletName: (resolvedWalletName != null && resolvedWalletName.isNotEmpty)
+          ? resolvedWalletName
+          : null,
+    );
+    incomes.insert(0, entry);
+
+    if (walletId != null && walletId.isNotEmpty && wc != null) {
+      unawaited(wc.adjustBalance(walletId, cleanAmount));
+    }
+
+    final uid = _currentAuthUserId;
+    if (uid != null && _backend.isAvailable) {
+      unawaited(
+        _backend
+            .upsertTransaction(
+              userId: uid,
+              row: {
+                'wallet_id': entry.walletId,
+                'client_id': 'inc_${entry.id}',
+                'tx_type': 'income',
+                'title': entry.title.trim().isEmpty
+                    ? 'Income'
+                    : entry.title.trim(),
+                'category': 'Income',
+                'amount': cleanAmount <= 0 ? 0.01 : cleanAmount,
+                'occurred_on': entry.date.toIso8601String(),
+                'month_key': monthKeyFor(entry.date),
+              },
+            )
+            .catchError((_) {}),
+      );
+    }
+  }
+
+  void addExpense({
+    required String title,
+    required String category,
+    required double amount,
+    required DateTime date,
+    String? walletId,
+    String? walletName,
+    WalletController? walletController,
+  }) {
+    final cleanAmount = roundCurrency(amount);
+    final wc = walletController ?? _walletController;
+    final resolvedWalletName =
+        walletName ?? wc?.resolveWalletName(walletId);
+    final entry = ExpenseEntry(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      title: title,
+      category: category,
+      amount: cleanAmount,
+      date: date,
+      walletId: walletId,
+      walletName: (resolvedWalletName != null && resolvedWalletName.isNotEmpty)
+          ? resolvedWalletName
+          : null,
+    );
+    expenses.insert(0, entry);
+
+    if (walletId != null && walletId.isNotEmpty && wc != null) {
+      unawaited(wc.adjustBalance(walletId, -cleanAmount));
+    }
+
+    final uid = _currentAuthUserId;
+    if (uid != null && _backend.isAvailable) {
+      unawaited(
+        _backend
+            .upsertTransaction(
+              userId: uid,
+              row: {
+                'wallet_id': entry.walletId,
+                'client_id': 'exp_${entry.id}',
+                'tx_type': 'expense',
+                'title': entry.title.trim().isEmpty
+                    ? 'Expense'
+                    : entry.title.trim(),
+                'category': entry.category,
+                'amount': cleanAmount <= 0 ? 0.01 : cleanAmount,
+                'occurred_on': entry.date.toIso8601String(),
+                'month_key': monthKeyFor(entry.date),
+              },
+            )
+            .catchError((_) {}),
+      );
+    }
+  }
+
+  void deleteIncome(String id) {
+    final idx = incomes.indexWhere((e) => e.id == id);
+    if (idx == -1) return;
+    final removed = incomes[idx];
+    incomes.removeAt(idx);
+
+    if (removed.walletId != null && removed.walletId!.isNotEmpty) {
+      final wc = _walletController;
+      if (wc != null) {
+        unawaited(wc.adjustBalance(removed.walletId!, -removed.amount));
+      }
+    }
+
+    final uid = _currentAuthUserId;
+    if (uid != null && _backend.isAvailable) {
+      unawaited(
+        _backend
+            .deleteTransactionByClientId(userId: uid, clientId: 'inc_$id')
+            .catchError((_) {}),
+      );
+    }
+  }
+
+  void deleteExpense(String id) {
+    final idx = expenses.indexWhere((e) => e.id == id);
+    if (idx == -1) return;
+    final removed = expenses[idx];
+    expenses.removeAt(idx);
+
+    if (removed.walletId != null && removed.walletId!.isNotEmpty) {
+      final wc = _walletController;
+      if (wc != null) {
+        unawaited(wc.adjustBalance(removed.walletId!, removed.amount));
+      }
+    }
+
+    final uid = _currentAuthUserId;
+    if (uid != null && _backend.isAvailable) {
+      unawaited(
+        _backend
+            .deleteTransactionByClientId(userId: uid, clientId: 'exp_$id')
+            .catchError((_) {}),
+      );
+    }
+  }
+
+  /// Merges remote Supabase `transactions` into local lists without overwriting
+  /// or duplicating existing GetStorage records.
+  Future<void> syncTransactionsForUser(String userId) async {
+    if (!_backend.isAvailable || _currentAuthUserId != userId) return;
+    isSyncing.value = true;
+    try {
+      final remoteRows = await _backend.fetchTransactions(userId);
+      final existingIncomeIds = incomes.map((e) => e.id).toSet();
+      final existingExpenseIds = expenses.map((e) => e.id).toSet();
+      final wc = _walletController;
+
+      final addedIncomes = <IncomeEntry>[];
+      final addedExpenses = <ExpenseEntry>[];
+
+      for (final row in remoteRows) {
+        final rawCid = row['client_id']?.toString() ?? '';
+        final txType = row['tx_type']?.toString() ?? '';
+        final title = row['title']?.toString() ?? '';
+        final category = row['category']?.toString() ?? 'Other';
+        final amount = roundCurrency((row['amount'] as num?)?.toDouble() ?? 0);
+        final occurredOn =
+            DateTime.tryParse(row['occurred_on']?.toString() ?? '') ??
+            DateTime.now();
+        final walletId = row['wallet_id']?.toString();
+        final walletName = wc?.resolveWalletName(walletId);
+
+        if (txType == 'income') {
+          final id = rawCid.startsWith('inc_')
+              ? rawCid.substring(4)
+              : (rawCid.isNotEmpty ? rawCid : row['id']?.toString() ?? '');
+          if (id.isNotEmpty && !existingIncomeIds.contains(id)) {
+            existingIncomeIds.add(id);
+            addedIncomes.add(
+              IncomeEntry(
+                id: id,
+                title: title.isEmpty ? 'Income' : title,
+                amount: amount,
+                date: occurredOn,
+                walletId: walletId,
+                walletName: (walletName != null && walletName.isNotEmpty)
+                    ? walletName
+                    : null,
+              ),
+            );
+          }
+        } else if (txType == 'expense') {
+          final id = rawCid.startsWith('exp_')
+              ? rawCid.substring(4)
+              : (rawCid.isNotEmpty ? rawCid : row['id']?.toString() ?? '');
+          if (id.isNotEmpty && !existingExpenseIds.contains(id)) {
+            existingExpenseIds.add(id);
+            addedExpenses.add(
+              ExpenseEntry(
+                id: id,
+                title: title.isEmpty ? 'Expense' : title,
+                category: category,
+                amount: amount,
+                date: occurredOn,
+                walletId: walletId,
+                walletName: (walletName != null && walletName.isNotEmpty)
+                    ? walletName
+                    : null,
+              ),
+            );
+          }
+        }
+      }
+
+      if (addedIncomes.isNotEmpty) {
+        final merged = [...incomes, ...addedIncomes]
+          ..sort((a, b) => b.date.compareTo(a.date));
+        incomes.assignAll(merged);
+      }
+      if (addedExpenses.isNotEmpty) {
+        final merged = [...expenses, ...addedExpenses]
+          ..sort((a, b) => b.date.compareTo(a.date));
+        expenses.assignAll(merged);
+      }
+    } catch (_) {
+      // Preserve existing local records cleanly on offline/sync failure.
+    } finally {
+      isSyncing.value = false;
+    }
+  }
+}

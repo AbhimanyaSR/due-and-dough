@@ -1,11 +1,11 @@
 {
-    "name": "todo_app",
-    "short_name": "todo_app",
+    "name": "Due and Dough",
+    "short_name": "Due and Dough",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "Due and Dough - Track tasks, cashflow, lent & borrowed records securely in one place.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
