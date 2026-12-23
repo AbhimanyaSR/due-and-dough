@@ -23,6 +23,13 @@ class FinanceController extends GetxController {
 
   final Completer<void> _readyCompleter = Completer<void>();
   bool _mutatedBeforeLoad = false;
+  static int _lastIdMicros = 0;
+
+  static String _nextTransactionId() {
+    final now = DateTime.now().microsecondsSinceEpoch;
+    _lastIdMicros = now > _lastIdMicros ? now : _lastIdMicros + 1;
+    return _lastIdMicros.toString();
+  }
 
   // TEMPORARILY DISABLED SUPABASE SYNC: Defaults to LocalAuthBackend + SQLite.
   FinanceController({
@@ -313,7 +320,7 @@ class FinanceController extends GetxController {
     final wc = walletController ?? _walletController;
     final resolvedWalletName = walletName ?? wc?.resolveWalletName(walletId);
     final entry = IncomeEntry(
-      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      id: _nextTransactionId(),
       title: title,
       amount: cleanAmount,
       date: date,
@@ -372,7 +379,7 @@ class FinanceController extends GetxController {
     final wc = walletController ?? _walletController;
     final resolvedWalletName = walletName ?? wc?.resolveWalletName(walletId);
     final entry = ExpenseEntry(
-      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      id: _nextTransactionId(),
       title: title,
       category: category,
       amount: cleanAmount,

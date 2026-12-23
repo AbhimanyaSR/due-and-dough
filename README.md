@@ -1,12 +1,12 @@
-# TaskFlow – Personal Productivity & Finance Manager
+# Due and Dough – Personal Productivity & Finance Manager
 
 A Flutter-based personal productivity and finance management application designed to help users organize daily tasks, track income and expenses, manage borrowed money, and monitor their monthly financial balance.
 
 ## ✨ Overview
 
-TaskFlow combines everyday task management with personal finance tracking in one simple application.
+Due and Dough combines everyday task management with personal finance tracking in one simple application.
 
-Whether you want to stay organized, understand your spending habits, or keep track of money borrowed from others, TaskFlow helps you manage everything in one place.
+Whether you want to stay organized, understand your spending habits, or keep track of money borrowed from others, Due and Dough helps you manage everything in one place.
 
 ## 🚀 Features
 
@@ -154,7 +154,7 @@ Borrowed money is tracked separately from earned income to provide a clearer pic
 Flutter Developer
 
 - GitHub: [AbhimanyaSR](https://github.com/AbhimanyaSR)
-- Repository: [TaskFlow](https://github.com/AbhimanyaSR/todo_app)
+- Repository: [Due and Dough](https://github.com/AbhimanyaSR/todo_app)
 
 ---
 

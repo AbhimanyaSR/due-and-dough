@@ -388,7 +388,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.todoApp.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/todo_app.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/todo_app";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Due and Dough.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Due and Dough";
 			};
 			name = Debug;
 		};
@@ -402,7 +402,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.todoApp.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/todo_app.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/todo_app";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Due and Dough.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Due and Dough";
 			};
 			name = Release;
 		};
@@ -416,7 +416,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.todoApp.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/todo_app.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/todo_app";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Due and Dough.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Due and Dough";
 			};
 			name = Profile;
 		};
