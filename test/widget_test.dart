@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -68,8 +69,42 @@ void main() {
       expect(find.text('Finance'), findsOneWidget);
       expect(find.text('Borrowed'), findsOneWidget);
       expect(find.text('Receive'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Reports'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Profile'),
+        ),
+        findsNothing,
+      );
       expect(find.text('Create Account'), findsNothing);
       expect(find.text('Login'), findsNothing);
+
+      // Switch to Reports tab and verify ReportsScreen opens
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Reports'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Financial Reports'), findsOneWidget);
+
+      // Switch back to Tasks tab
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Tasks'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('My Tasks'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

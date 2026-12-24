@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
@@ -13,6 +15,7 @@ import 'package:todo_app/controllers/todo_controller.dart';
 import 'package:todo_app/controllers/wallet_controller.dart';
 import 'package:todo_app/screens/home_screen.dart';
 import 'package:todo_app/services/local_database.dart';
+import 'package:todo_app/services/reminder_notification_service.dart';
 // TEMPORARILY DISABLED – LOCAL ONLY MODE
 // import 'package:todo_app/screens/splash_screen.dart';
 // import 'package:todo_app/services/supabase_service.dart';
@@ -27,6 +30,7 @@ Future<void> main() async {
   // await SupabaseService.instance.initialize();
   await LocalDatabase.instance.initialize();
   await LocalDatabase.instance.migrateFromGetStorageIfNeeded();
+  await ReminderNotificationService.instance.initialize();
 
   final todoCtrl = Get.put(TodoController());
   final financeCtrl = Get.put(FinanceController());
@@ -61,6 +65,7 @@ Future<void> main() async {
   );
 
   runApp(const MyApp());
+  unawaited(ReminderNotificationService.instance.requestPermissionsIfNeeded());
 }
 
 class MyApp extends StatelessWidget {

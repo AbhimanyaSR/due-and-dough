@@ -3,15 +3,22 @@ import 'dart:async';
 import 'package:get/get.dart';
 import 'package:todo_app/models/reminder_model.dart';
 import 'package:todo_app/services/local_database.dart';
+import 'package:todo_app/services/reminder_notification_service.dart';
 
 class ReminderController extends GetxController {
   final LocalDatabase _db;
+  final ReminderNotificationService _notifications;
   final reminders = <LocalReminder>[].obs;
 
   final Completer<void> _readyCompleter = Completer<void>();
   int _idSequence = 0;
 
-  ReminderController({LocalDatabase? db}) : _db = db ?? LocalDatabase.instance;
+  ReminderController({
+    LocalDatabase? db,
+    ReminderNotificationService? notificationService,
+  }) : _db = db ?? LocalDatabase.instance,
+       _notifications =
+           notificationService ?? ReminderNotificationService.instance;
 
   Future<void> get ready => _readyCompleter.future;
 
@@ -33,11 +40,16 @@ class ReminderController extends GetxController {
       await _db.initialize();
       final rows = await _db.fetchReminderRows();
       reminders.assignAll(rows.map(LocalReminder.fromRow).toList());
+      await reschedulePendingReminders();
     } finally {
       if (!_readyCompleter.isCompleted) {
         _readyCompleter.complete();
       }
     }
+  }
+
+  Future<void> reschedulePendingReminders() async {
+    await _notifications.reschedulePendingReminders(reminders);
   }
 
   List<LocalReminder> get pendingReminders =>
@@ -75,6 +87,7 @@ class ReminderController extends GetxController {
     if (_db.isOpen) {
       await _db.upsertReminderRow(reminder.toRow());
     }
+    await _notifications.scheduleReminder(reminder);
     return null;
   }
 
@@ -101,6 +114,7 @@ class ReminderController extends GetxController {
     if (_db.isOpen) {
       await _db.upsertReminderRow(updated.toRow());
     }
+    await _notifications.scheduleReminder(updated);
     return null;
   }
 
@@ -113,6 +127,11 @@ class ReminderController extends GetxController {
     if (_db.isOpen) {
       await _db.upsertReminderRow(updated.toRow());
     }
+    if (updated.isDone) {
+      await _notifications.cancelReminder(id);
+    } else {
+      await _notifications.scheduleReminder(updated);
+    }
   }
 
   Future<void> deleteReminder(String id) async {
@@ -120,6 +139,7 @@ class ReminderController extends GetxController {
     if (_db.isOpen) {
       await _db.deleteReminderRow(id);
     }
+    await _notifications.cancelReminder(id);
   }
 
   Future<void> clearCompleted() async {
@@ -129,6 +149,9 @@ class ReminderController extends GetxController {
       for (final id in doneIds) {
         await _db.deleteReminderRow(id);
       }
+    }
+    for (final id in doneIds) {
+      await _notifications.cancelReminder(id);
     }
   }
 

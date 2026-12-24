@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:todo_app/controllers/todo_controller.dart';
 import 'package:todo_app/models/todo_model.dart';
-import 'package:todo_app/screens/profile/profile_screen.dart';
+// TEMPORARILY DISABLED – PROFILE SECTION
+// import 'package:todo_app/screens/profile/profile_screen.dart';
 import 'package:todo_app/screens/todo_screen.dart';
 
 class TasksScreen extends StatefulWidget {
@@ -349,27 +350,28 @@ class _TasksScreenState extends State<TasksScreen> {
             ],
           ),
         ),
-        Material(
-          color: Colors.white,
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: BorderSide(color: _primaryPurple.withValues(alpha: 0.14)),
-          ),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: () => Get.to(() => const ProfileScreen()),
-            child: const Padding(
-              padding: EdgeInsets.all(11),
-              child: Icon(
-                Icons.person_outline,
-                color: _primaryPurple,
-                size: 22,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
+        // TEMPORARILY DISABLED – PROFILE SECTION
+        // Material(
+        //   color: Colors.white,
+        //   elevation: 0,
+        //   shape: RoundedRectangleBorder(
+        //     borderRadius: BorderRadius.circular(14),
+        //     side: BorderSide(color: _primaryPurple.withValues(alpha: 0.14)),
+        //   ),
+        //   child: InkWell(
+        //     borderRadius: BorderRadius.circular(14),
+        //     onTap: () => Get.to(() => const ProfileScreen()),
+        //     child: const Padding(
+        //       padding: EdgeInsets.all(11),
+        //       child: Icon(
+        //         Icons.person_outline,
+        //         color: _primaryPurple,
+        //         size: 22,
+        //       ),
+        //     ),
+        //   ),
+        // ),
+        // const SizedBox(width: 8),
         Material(
           color: Colors.white,
           elevation: 0,

@@ -6,6 +6,7 @@ import 'package:todo_app/controllers/todo_controller.dart';
 import 'package:todo_app/screens/borrowed_money_screen.dart';
 import 'package:todo_app/screens/finance_screen.dart';
 import 'package:todo_app/screens/money_to_receive_screen.dart';
+import 'package:todo_app/screens/reports_screen.dart';
 import 'package:todo_app/screens/tasks_screen.dart';
 import 'package:todo_app/screens/todo_screen.dart';
 import 'package:todo_app/widgets/migration_prompt_dialog.dart';
@@ -88,6 +89,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             const BorrowedMoneyScreen(),
             const MoneyToReceiveScreen(),
+            ReportsScreen(),
           ],
         ),
         bottomNavigationBar: NavigationBar(
@@ -118,6 +120,14 @@ class _HomeScreenState extends State<HomeScreen> {
               icon: Icon(Icons.call_received_outlined),
               selectedIcon: Icon(Icons.call_received, color: _primaryPurple),
               label: 'Receive',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.bar_chart_outlined),
+              selectedIcon: Icon(
+                Icons.bar_chart_rounded,
+                color: _primaryPurple,
+              ),
+              label: 'Reports',
             ),
           ],
         ),

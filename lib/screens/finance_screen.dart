@@ -16,16 +16,14 @@ import 'package:todo_app/screens/borrowed_money_screen.dart';
 import 'package:todo_app/screens/budget_planner_screen.dart';
 import 'package:todo_app/screens/money_to_receive_detail_screen.dart';
 import 'package:todo_app/screens/money_to_receive_screen.dart';
-import 'package:todo_app/screens/profile/profile_screen.dart';
+// TEMPORARILY DISABLED – PROFILE SECTION
+// import 'package:todo_app/screens/profile/profile_screen.dart';
 import 'package:todo_app/screens/recurring_transactions_screen.dart';
 import 'package:todo_app/screens/reminders_screen.dart';
-import 'package:todo_app/screens/reports_screen.dart';
 import 'package:todo_app/screens/savings_goals_screen.dart';
 import 'package:todo_app/screens/wallets_screen.dart';
 import 'package:todo_app/widgets/auth_widgets.dart';
-import 'package:todo_app/widgets/borrowed_money_sheets.dart';
 import 'package:todo_app/widgets/finance_formatters.dart';
-import 'package:todo_app/widgets/money_to_receive_sheets.dart';
 import 'package:todo_app/widgets/onboarding_finance_sheets.dart';
 
 class FinanceScreen extends StatelessWidget {
@@ -331,11 +329,12 @@ class FinanceScreen extends StatelessWidget {
             onPressed: controller.nextMonth,
             icon: const Icon(Icons.chevron_right),
           ),
-          IconButton(
-            tooltip: 'Profile',
-            onPressed: () => Get.to(() => const ProfileScreen()),
-            icon: const Icon(Icons.account_circle_outlined),
-          ),
+          // TEMPORARILY DISABLED – PROFILE SECTION
+          // IconButton(
+          //   tooltip: 'Profile',
+          //   onPressed: () => Get.to(() => const ProfileScreen()),
+          //   icon: const Icon(Icons.account_circle_outlined),
+          // ),
         ],
       ),
       body: ListView(
@@ -520,54 +519,6 @@ class FinanceScreen extends StatelessWidget {
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () => showBorrowedMoneyFormSheet(
-                    context,
-                    controller: borrowedController,
-                    defaultMonth: month,
-                  ),
-                  icon: const Icon(Icons.handshake_outlined),
-                  label: const Text('Record Borrowed'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FilledButton.tonalIcon(
-                  onPressed: _openBorrowedManager,
-                  icon: const Icon(Icons.list_alt_outlined),
-                  label: const Text('Manage Borrowed'),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => showMoneyToReceiveFormSheet(
-                    context,
-                    controller: receiveController,
-                    defaultMonth: month,
-                  ),
-                  icon: const Icon(Icons.call_received_outlined),
-                  label: const Text('Record Lent'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FilledButton.tonalIcon(
-                  onPressed: _openReceiveManager,
-                  icon: const Icon(Icons.account_balance_outlined),
-                  label: const Text('Money to Receive'),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
                   onPressed: () => Get.to(() => RecurringTransactionsScreen()),
                   icon: const Icon(Icons.repeat_rounded, size: 18),
                   label: Text(
@@ -589,14 +540,6 @@ class FinanceScreen extends StatelessWidget {
                         : 'Reminders',
                     overflow: TextOverflow.ellipsis,
                   ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FilledButton.tonalIcon(
-                  onPressed: () => Get.to(() => ReportsScreen()),
-                  icon: const Icon(Icons.bar_chart_rounded, size: 18),
-                  label: const Text('Reports', overflow: TextOverflow.ellipsis),
                 ),
               ),
             ],
