@@ -42,8 +42,9 @@ class AuthController extends GetxController {
 
   StreamSubscription<AuthStateEvent>? _authSub;
 
-  // TEMPORARILY DISABLED SUPABASE AUTH: Default to LocalAuthBackend for
-  // offline personal-use mode. Inject SupabaseAuthBackend() to re-enable cloud auth.
+  // TEMPORARILY DISABLED – LOCAL ONLY MODE
+  // Default to LocalAuthBackend for offline personal-use mode.
+  // Inject SupabaseAuthBackend() to re-enable Supabase auth & Google Sign-In.
   AuthController({AuthBackend? backend, GetStorage? storage})
     : _backend = backend ?? LocalAuthBackend(),
       _storage = storage ?? GetStorage();
@@ -147,6 +148,7 @@ class AuthController extends GetxController {
   }
 
   Widget destinationScreen() {
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     // Bypass Login, Register, Google Sign-In, and Onboarding in local-only mode.
     if (isLocalOnlyMode) {
       return const HomeScreen();
@@ -178,6 +180,13 @@ class AuthController extends GetxController {
     required String password,
   }) async {
     clearMessages();
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
+    if (isLocalOnlyMode) {
+      const msg =
+          'Cloud registration is temporarily disabled in local-only mode.';
+      errorMessage.value = msg;
+      return AuthActionResult.failure(msg);
+    }
     if (!_backend.isAvailable) {
       final msg = configurationErrorMessage;
       errorMessage.value = msg;
@@ -218,6 +227,12 @@ class AuthController extends GetxController {
     required String password,
   }) async {
     clearMessages();
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
+    if (isLocalOnlyMode) {
+      const msg = 'Cloud sign-in is temporarily disabled in local-only mode.';
+      errorMessage.value = msg;
+      return AuthActionResult.failure(msg);
+    }
     if (!_backend.isAvailable) {
       final msg = configurationErrorMessage;
       errorMessage.value = msg;
@@ -247,6 +262,8 @@ class AuthController extends GetxController {
 
   Future<bool> resendVerificationEmail(String email) async {
     clearMessages();
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
+    if (isLocalOnlyMode) return false;
     if (!_backend.isAvailable) {
       errorMessage.value = configurationErrorMessage;
       return false;
@@ -266,6 +283,12 @@ class AuthController extends GetxController {
 
   Future<AuthActionResult> signInWithGoogle() async {
     clearMessages();
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
+    if (isLocalOnlyMode) {
+      const msg = 'Google Sign-In is temporarily disabled in local-only mode.';
+      errorMessage.value = msg;
+      return AuthActionResult.failure(msg);
+    }
     if (!_backend.isAvailable) {
       final msg = configurationErrorMessage;
       errorMessage.value = msg;
@@ -294,6 +317,8 @@ class AuthController extends GetxController {
 
   Future<bool> sendPasswordReset(String email) async {
     clearMessages();
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
+    if (isLocalOnlyMode) return false;
     if (!_backend.isAvailable) {
       errorMessage.value = configurationErrorMessage;
       return false;
@@ -314,6 +339,8 @@ class AuthController extends GetxController {
 
   Future<bool> changePassword(String newPassword) async {
     clearMessages();
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
+    if (isLocalOnlyMode) return false;
     if (!_backend.isAvailable) {
       errorMessage.value = configurationErrorMessage;
       return false;
@@ -461,6 +488,8 @@ class AuthController extends GetxController {
 
   Future<void> signOut() async {
     clearMessages();
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
+    if (isLocalOnlyMode) return;
     isLoading.value = true;
     try {
       await _backend.signOut();
@@ -475,6 +504,8 @@ class AuthController extends GetxController {
   }
 
   Future<bool> deleteAccount() async {
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
+    if (isLocalOnlyMode) return false;
     if (isLoading.value || isDeletingAccount.value) return false;
     clearMessages();
     final current = session.value;

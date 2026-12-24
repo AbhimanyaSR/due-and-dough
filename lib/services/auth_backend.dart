@@ -183,10 +183,11 @@ abstract class AuthBackend {
 
 /// Supabase implementation of [AuthBackend].
 ///
-/// NOTE (Local-Only Mode): This backend is temporarily bypassed at runtime in
-/// favor of `LocalAuthBackend` (`lib/services/local_auth_backend.dart`) so the
-/// app works offline without Supabase Auth or Google Sign-In. Keep this class
-/// intact for future cloud sync re-enabling.
+/// TEMPORARILY DISABLED – LOCAL ONLY MODE
+/// This backend is temporarily bypassed at runtime in favor of
+/// `LocalAuthBackend` (`lib/services/local_auth_backend.dart`) so the app works
+/// offline without Supabase Auth or Google Sign-In. Keep this class intact for
+/// future cloud sync re-enabling.
 class SupabaseAuthBackend implements AuthBackend {
   final SupabaseService _supabaseService;
   bool _googleInitialized = false;

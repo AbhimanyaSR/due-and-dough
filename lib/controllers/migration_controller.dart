@@ -8,6 +8,7 @@ import 'package:todo_app/models/migration_models.dart';
 import 'package:todo_app/models/money_to_receive_model.dart';
 import 'package:todo_app/models/todo_model.dart';
 import 'package:todo_app/services/auth_backend.dart';
+import 'package:todo_app/services/local_auth_backend.dart';
 
 /// Safely migrates existing local GetStorage records to Supabase for the
 /// authenticated user after explicit confirmation, without deleting or
@@ -26,9 +27,14 @@ class MigrationController extends GetxController {
   final localSummary = const LocalDataSummary().obs;
   final Set<String> _dismissedUsersThisSession = <String>{};
 
+  // TEMPORARILY DISABLED – LOCAL ONLY MODE
+  // Default to LocalAuthBackend so cloud migration is disabled in offline mode.
+  // Inject SupabaseAuthBackend() to re-enable cloud migration.
   MigrationController({AuthBackend? backend, GetStorage? storage})
-    : _backend = backend ?? SupabaseAuthBackend(),
+    : _backend = backend ?? LocalAuthBackend(),
       _storage = storage ?? GetStorage();
+
+  bool get _isLocalOnly => _backend is LocalAuthBackend;
 
   String get deviceMigrationKey {
     final existing = _storage.read<String>(deviceIdStorageKey);
@@ -157,7 +163,8 @@ class MigrationController extends GetxController {
   }
 
   Future<bool> shouldPromptMigration(String userId) async {
-    if (!_backend.isAvailable) return false;
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
+    if (_isLocalOnly || !_backend.isAvailable) return false;
     if (_dismissedUsersThisSession.contains(userId)) return false;
 
     final summary = detectLocalDataSummary();
@@ -204,7 +211,8 @@ class MigrationController extends GetxController {
   /// remain untouched for safety.
   Future<bool> runMigration(String userId) async {
     if (isMigrating.value) return false;
-    if (!_backend.isAvailable) return false;
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
+    if (_isLocalOnly || !_backend.isAvailable) return false;
 
     final todos = _readLocalTodos();
     final incomes = _readLocalIncomes();

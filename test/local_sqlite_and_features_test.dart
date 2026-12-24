@@ -10,6 +10,7 @@ import 'package:todo_app/controllers/auth_controller.dart';
 import 'package:todo_app/controllers/borrowed_money_controller.dart';
 import 'package:todo_app/controllers/budget_controller.dart';
 import 'package:todo_app/controllers/finance_controller.dart';
+import 'package:todo_app/controllers/migration_controller.dart';
 import 'package:todo_app/controllers/money_to_receive_controller.dart';
 import 'package:todo_app/controllers/recurring_transaction_controller.dart';
 import 'package:todo_app/controllers/reminder_controller.dart';
@@ -434,6 +435,58 @@ void main() {
       final feb = RecurrenceFrequency.monthly.nextDateFrom(jan31);
       expect(feb, DateTime(2026, 2, 28));
     });
+
+    test(
+      'default AuthController and MigrationController run in local-only mode and disable cloud auth, Google Sign-In, and cloud migration',
+      () async {
+        final testDb = await createTestDb('local_only_defaults');
+        await LocalDatabase.setInstanceForTesting(testDb);
+        try {
+          final auth = Get.put(AuthController(storage: storage));
+          final migration = Get.put(MigrationController(storage: storage));
+
+          expect(auth.isLocalOnlyMode, isTrue);
+          expect(auth.isSupabaseConfigured, isFalse);
+          expect(SupabaseService.instance.isInitialized, isFalse);
+
+          await auth.restoreSession();
+          expect(auth.authState.value, AuthGateState.authenticated);
+          expect(auth.destinationScreen(), isA<HomeScreen>());
+
+          final googleRes = await auth.signInWithGoogle();
+          expect(googleRes.success, isFalse);
+          expect(googleRes.errorMessage, contains('local-only'));
+
+          final signUpRes = await auth.signUpWithEmail(
+            fullName: 'Offline User',
+            email: 'offline@example.com',
+            password: 'Password123',
+          );
+          expect(signUpRes.success, isFalse);
+
+          final signInRes = await auth.signInWithEmail(
+            email: 'offline@example.com',
+            password: 'Password123',
+          );
+          expect(signInRes.success, isFalse);
+
+          expect(await auth.deleteAccount(), isFalse);
+          await auth.signOut();
+          expect(auth.session.value, isNotNull);
+
+          expect(
+            await migration.shouldPromptMigration(LocalDatabase.localUserId),
+            isFalse,
+          );
+          expect(
+            await migration.runMigration(LocalDatabase.localUserId),
+            isFalse,
+          );
+        } finally {
+          await LocalDatabase.instance.close();
+        }
+      },
+    );
   });
 
   group('Recurring, Reminders, Reports & Local Profile UI Tests', () {

@@ -46,6 +46,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _auth.restoreSession();
     }
     _syncFromProfile(_auth.profile.value);
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     if (!_auth.isLocalOnlyMode && _auth.session.value != null) {
       _migration.loadCheckpointForUser(_auth.session.value!.userId);
     }
@@ -649,7 +650,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               ),
             ),
-            // TEMPORARILY DISABLED IN LOCAL-ONLY MODE:
+            // TEMPORARILY DISABLED – LOCAL ONLY MODE
             // Cloud Backup & Migration and Security & Account (password/logout/cloud delete)
             // remain intact when a cloud AuthBackend is active.
             if (!auth.isLocalOnlyMode) ...[

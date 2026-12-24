@@ -31,7 +31,8 @@ class FinanceController extends GetxController {
     return _lastIdMicros.toString();
   }
 
-  // TEMPORARILY DISABLED SUPABASE SYNC: Defaults to LocalAuthBackend + SQLite.
+  // TEMPORARILY DISABLED – LOCAL ONLY MODE
+  // Defaults to LocalAuthBackend + SQLite. Inject SupabaseAuthBackend() to re-enable cloud sync.
   FinanceController({
     GetStorage? storage,
     AuthBackend? backend,
@@ -75,6 +76,7 @@ class FinanceController extends GetxController {
       if (!_readyCompleter.isCompleted) {
         _readyCompleter.complete();
       }
+      // TEMPORARILY DISABLED – LOCAL ONLY MODE
       final uid = _currentAuthUserId;
       if (!_isLocalOnly && uid != null && _backend.isAvailable) {
         unawaited(syncTransactionsForUser(uid));
@@ -123,6 +125,7 @@ class FinanceController extends GetxController {
           ]..sort((a, b) => b.date.compareTo(a.date)),
         );
       }
+      // TEMPORARILY DISABLED – LOCAL ONLY MODE
       final uid = _currentAuthUserId;
       if (!_isLocalOnly && uid != null && _backend.isAvailable) {
         await syncTransactionsForUser(uid);
@@ -341,7 +344,7 @@ class FinanceController extends GetxController {
       unawaited(wc.adjustBalance(walletId, cleanAmount));
     }
 
-    // TEMPORARILY DISABLED SUPABASE SYNC in local-only mode.
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     final uid = _currentAuthUserId;
     if (!_isLocalOnly && uid != null && _backend.isAvailable) {
       unawaited(
@@ -401,7 +404,7 @@ class FinanceController extends GetxController {
       unawaited(wc.adjustBalance(walletId, -cleanAmount));
     }
 
-    // TEMPORARILY DISABLED SUPABASE SYNC in local-only mode.
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     final uid = _currentAuthUserId;
     if (!_isLocalOnly && uid != null && _backend.isAvailable) {
       unawaited(
@@ -445,7 +448,7 @@ class FinanceController extends GetxController {
       }
     }
 
-    // TEMPORARILY DISABLED SUPABASE SYNC in local-only mode.
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     final uid = _currentAuthUserId;
     if (!_isLocalOnly && uid != null && _backend.isAvailable) {
       unawaited(
@@ -475,7 +478,7 @@ class FinanceController extends GetxController {
       }
     }
 
-    // TEMPORARILY DISABLED SUPABASE SYNC in local-only mode.
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     final uid = _currentAuthUserId;
     if (!_isLocalOnly && uid != null && _backend.isAvailable) {
       unawaited(
@@ -489,6 +492,7 @@ class FinanceController extends GetxController {
   /// Merges remote Supabase `transactions` into local lists without overwriting
   /// or duplicating existing GetStorage records.
   Future<void> syncTransactionsForUser(String userId) async {
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     if (_isLocalOnly || !_backend.isAvailable || _currentAuthUserId != userId) {
       return;
     }

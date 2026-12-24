@@ -37,7 +37,8 @@ class SavingsGoalController extends GetxController {
   String? _activeUserId;
   int _idSequence = 0;
 
-  // TEMPORARILY DISABLED SUPABASE SYNC: Defaults to LocalAuthBackend + SQLite.
+  // TEMPORARILY DISABLED – LOCAL ONLY MODE
+  // Defaults to LocalAuthBackend + SQLite. Inject SupabaseAuthBackend() to re-enable cloud sync.
   SavingsGoalController({
     AuthBackend? backend,
     GetStorage? storage,
@@ -96,6 +97,7 @@ class SavingsGoalController extends GetxController {
   void onInit() {
     super.onInit();
     _activeUserId = _currentAuthUserId;
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     if (!_isLocalOnly) {
       _loadFromStorage(_activeUserId);
       if (_canSyncCloud) {
@@ -170,6 +172,7 @@ class SavingsGoalController extends GetxController {
   }
 
   Future<void> syncForUser(String userId) async {
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     if (_isLocalOnly) {
       _activeUserId = userId;
       if (_db.isOpen) {
@@ -264,6 +267,7 @@ class SavingsGoalController extends GetxController {
     _mutatedBeforeLoad = true;
     _persistToStorage();
 
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     if (_isLocalOnly) {
       if (_db.isOpen) {
         await _db.upsertSavingsGoal(newGoal);
@@ -329,6 +333,7 @@ class SavingsGoalController extends GetxController {
     _mutatedBeforeLoad = true;
     _persistToStorage();
 
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     if (_isLocalOnly) {
       if (_db.isOpen) {
         await _db.upsertSavingsGoal(updated);
@@ -404,6 +409,7 @@ class SavingsGoalController extends GetxController {
       }
     }
 
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     if (_isLocalOnly) {
       if (_db.isOpen) {
         await _db.upsertSavingsGoal(updated);
@@ -477,6 +483,7 @@ class SavingsGoalController extends GetxController {
     _mutatedBeforeLoad = true;
     _persistToStorage();
 
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     if (_isLocalOnly) {
       if (_db.isOpen) {
         await _db.deleteSavingsGoal(goalId);

@@ -37,7 +37,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (!Get.isRegistered<AuthController>()) return;
     final auth = Get.find<AuthController>();
-    // TEMPORARILY DISABLED SUPABASE CLOUD MIGRATION PROMPT in local-only mode.
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
+    // Skip Supabase cloud migration prompt when running offline.
     if (auth.isLocalOnlyMode) return;
     final userId = auth.session.value?.userId;
     if (userId == null) return;

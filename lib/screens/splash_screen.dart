@@ -15,7 +15,7 @@ import 'package:todo_app/controllers/savings_goal_controller.dart';
 import 'package:todo_app/controllers/todo_controller.dart';
 import 'package:todo_app/controllers/wallet_controller.dart';
 import 'package:todo_app/services/local_database.dart';
-// TEMPORARILY DISABLED IN LOCAL-ONLY MODE:
+// TEMPORARILY DISABLED – LOCAL ONLY MODE
 // import 'package:todo_app/services/supabase_service.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -118,7 +118,7 @@ class _SplashScreenState extends State<SplashScreen>
     }
 
     await GetStorage.init();
-    // TEMPORARILY DISABLED SUPABASE INITIALIZATION in local-only mode.
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     // await SupabaseService.instance.initialize();
     await LocalDatabase.instance.initialize();
     await LocalDatabase.instance.migrateFromGetStorageIfNeeded();

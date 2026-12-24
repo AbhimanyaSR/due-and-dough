@@ -13,7 +13,7 @@ import 'package:todo_app/controllers/todo_controller.dart';
 import 'package:todo_app/controllers/wallet_controller.dart';
 import 'package:todo_app/screens/home_screen.dart';
 import 'package:todo_app/services/local_database.dart';
-// TEMPORARILY DISABLED IN LOCAL-ONLY MODE:
+// TEMPORARILY DISABLED – LOCAL ONLY MODE
 // import 'package:todo_app/screens/splash_screen.dart';
 // import 'package:todo_app/services/supabase_service.dart';
 
@@ -21,9 +21,10 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await GetStorage.init();
 
-  // TEMPORARILY DISABLED SUPABASE INITIALIZATION:
+  // TEMPORARILY DISABLED – LOCAL ONLY MODE
   // Running in local-only offline personal mode backed by SQLite.
   // Re-enable `await SupabaseService.instance.initialize();` when restoring cloud sync.
+  // await SupabaseService.instance.initialize();
   await LocalDatabase.instance.initialize();
   await LocalDatabase.instance.migrateFromGetStorageIfNeeded();
 
@@ -70,7 +71,8 @@ class MyApp extends StatelessWidget {
     return const GetMaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'Due and Dough',
-      // Bypass Login / Register / Google Sign-In and open directly to HomeScreen.
+      // TEMPORARILY DISABLED – LOCAL ONLY MODE
+      // Bypass Splash / Login / Register / Google Sign-In and open directly to HomeScreen.
       home: HomeScreen(),
     );
   }

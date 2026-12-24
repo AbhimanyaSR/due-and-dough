@@ -15,8 +15,9 @@ import 'package:todo_app/services/local_database.dart';
 
 /// Local-only implementation of [AuthBackend] backed by SQLite ([LocalDatabase]).
 ///
-/// Replaces [SupabaseAuthBackend] while Supabase authentication and cloud sync
-/// are temporarily disabled for personal offline use.
+/// TEMPORARILY DISABLED – LOCAL ONLY MODE
+/// Replaces [SupabaseAuthBackend] while Supabase authentication, Google Sign-In,
+/// cloud sync, and cloud migration are temporarily disabled for offline use.
 class LocalAuthBackend implements AuthBackend {
   final LocalDatabase _db;
   final _authStream = StreamController<AuthStateEvent>.broadcast();
@@ -45,6 +46,7 @@ class LocalAuthBackend implements AuthBackend {
     required String email,
     required String password,
   }) async {
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     return AuthActionResult.ok(session: defaultLocalSession);
   }
 
@@ -53,22 +55,30 @@ class LocalAuthBackend implements AuthBackend {
     required String email,
     required String password,
   }) async {
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     return AuthActionResult.ok(session: defaultLocalSession);
   }
 
   @override
-  Future<void> resendVerificationEmail({required String email}) async {}
+  Future<void> resendVerificationEmail({required String email}) async {
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
+  }
 
   @override
   Future<AuthActionResult> signInWithGoogle() async {
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     return AuthActionResult.ok(session: defaultLocalSession);
   }
 
   @override
-  Future<void> sendPasswordResetEmail({required String email}) async {}
+  Future<void> sendPasswordResetEmail({required String email}) async {
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
+  }
 
   @override
-  Future<void> updatePassword({required String newPassword}) async {}
+  Future<void> updatePassword({required String newPassword}) async {
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
+  }
 
   @override
   Future<UserProfile?> fetchProfile(String userId) async {
@@ -209,6 +219,7 @@ class LocalAuthBackend implements AuthBackend {
 
   @override
   Future<List<Map<String, dynamic>>> fetchTransactions(String userId) async {
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     return const <Map<String, dynamic>>[];
   }
 
@@ -216,25 +227,34 @@ class LocalAuthBackend implements AuthBackend {
   Future<void> upsertTransaction({
     required String userId,
     required Map<String, dynamic> row,
-  }) async {}
+  }) async {
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
+  }
 
   @override
   Future<void> deleteTransactionByClientId({
     required String userId,
     required String clientId,
-  }) async {}
+  }) async {
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
+  }
 
   @override
-  Future<void> signOut() async {}
+  Future<void> signOut() async {
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
+  }
 
   @override
-  Future<void> deleteOwnAccount() async {}
+  Future<void> deleteOwnAccount() async {
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
+  }
 
   @override
   Future<bool> hasVerifiedMigration({
     required String userId,
     required String deviceMigrationKey,
   }) async {
+    // TEMPORARILY DISABLED – LOCAL ONLY MODE
     return true;
   }
 
