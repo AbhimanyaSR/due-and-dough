@@ -20,6 +20,7 @@ import 'package:todo_app/models/user_profile_model.dart';
 import 'package:todo_app/screens/borrowed_money_screen.dart';
 import 'package:todo_app/screens/finance_screen.dart';
 import 'package:todo_app/screens/home_screen.dart';
+import 'package:todo_app/screens/reports_screen.dart';
 import 'package:todo_app/services/local_auth_backend.dart';
 import 'package:todo_app/services/local_database.dart';
 
@@ -206,10 +207,10 @@ void main() {
         // Pending Borrowed = 2000 - 500 = 1500
         expect(borrowedCtrl.pendingBorrowedAsOf(dec), 1500);
 
-        // Net Available Balance = 10000 - 3000 - 500 + 1500 = 8000
+        // Net Available Balance = continuous running balance (8500)
         expect(
           financeCtrl.netAvailableBalanceWithBorrowed(dec, borrowedCtrl),
-          8000,
+          8500,
         );
       },
     );
@@ -361,10 +362,10 @@ void main() {
         expect(financeCtrl.expenses.first.walletId, bankWallet.id);
         // Cash Balance = 10000 + 1200 - 450 = 10750 (not deducted twice)
         expect(financeCtrl.cashBalanceWithBorrowed(dec, borrowedCtrl), 10750);
-        // Net Available Balance = 10000 - 450 + 750 = 10300
+        // Available Balance = 10750 (pending debt tracked separately as 750)
         expect(
           financeCtrl.netAvailableBalanceWithBorrowed(dec, borrowedCtrl),
-          10300,
+          10750,
         );
 
         // 2. Over-repayment (> 750) must fail without modifying wallet or expenses
@@ -403,10 +404,10 @@ void main() {
         expect(financeCtrl.expensesFor(dec), 1200);
         expect(financeCtrl.expenses.length, 2);
         expect(financeCtrl.cashBalanceWithBorrowed(dec, borrowedCtrl), 10000);
-        // Net Available Balance = 10000 - 1200 + 0 = 8800
+        // Net Available Balance = 10000 - 0 = 10000
         expect(
           financeCtrl.netAvailableBalanceWithBorrowed(dec, borrowedCtrl),
-          8800,
+          10000,
         );
 
         // 4. Reload from SQLite in a fresh session and verify persistence
@@ -494,7 +495,7 @@ void main() {
         );
         final loanId = borrowedCtrl.entries.first.id;
 
-        // Before repayment: Cash = 10000 + 4100 = 14100, Net = 10000 - 0 + 4100 = 14100
+        // Before repayment: Cash = 10000 + 4100 = 14100
         expect(
           financeCtrl.cashBalanceWithTracking(
             dec,
@@ -543,14 +544,14 @@ void main() {
           ),
           10100,
         );
-        // Net Available Balance = 10000 - 4000 + 100 = 6100
+        // Available Balance = 10000 + 4100 - 4000 = 10100 (pending debt 100 tracked separately)
         expect(
           financeCtrl.netAvailableBalanceWithTracking(
             dec,
             borrowedController: borrowedCtrl,
             receiveController: receiveCtrl,
           ),
-          6100,
+          10100,
         );
 
         await db.close();
@@ -725,12 +726,11 @@ void main() {
         expect(financeCtrl.expenses.length, 1);
         expect(financeCtrl.expensesFor(dec), 4000);
         expect(borrowedCtrl.unexpensedRepaymentsFor(dec, financeCtrl), 0);
-        // 0 income + 4100 borrowed - 4000 repaid = 100 Cash Balance
+        // 0 income + 4100 borrowed - 4000 repaid = 100 Cash / Available Balance
         expect(financeCtrl.cashBalanceWithBorrowed(dec, borrowedCtrl), 100);
-        // Net Available Balance = 0 - 4000 + 100 = -3900
         expect(
           financeCtrl.netAvailableBalanceWithBorrowed(dec, borrowedCtrl),
-          -3900,
+          100,
         );
 
         await db.close();
@@ -880,83 +880,345 @@ void main() {
     );
 
     test(
-      'computes Net Available Balance as Income - Repaid + Pending without double subtraction (300-100+0=200 and 5000-4000+100=1100)',
+      'repayment before new freelance income keeps new income balance intact (300) and subsequent expense reduces it (250) across dates without double deduction',
       () async {
-        // Case A: Screenshot example (300 income, 100 borrowed & repaid -> 0 pending => 200)
-        final dec = DateTime(2026, 12);
-        final financeA = Get.put(FinanceController(storage: storage));
-        final borrowedA = Get.put(BorrowedMoneyController(storage: storage));
-        final receiveA = Get.put(MoneyToReceiveController(storage: storage));
-
-        financeA.addIncome(
-          title: 'Allowance',
-          amount: 300,
-          date: DateTime(2026, 12, 1),
+        final dbPath = p.join(
+          tempDir.path,
+          'borrowed_date_order_${DateTime.now().microsecondsSinceEpoch}.db',
         );
-        borrowedA.addBorrowed(
+        final db = LocalDatabase.custom(databasePath: dbPath);
+        await db.initialize();
+        final backend = LocalAuthBackend(db: db);
+
+        final financeCtrl = Get.put(
+          FinanceController(backend: backend, storage: storage, db: db),
+        );
+        final borrowedCtrl = Get.put(
+          BorrowedMoneyController(storage: storage, db: db),
+        );
+        final receiveCtrl = Get.put(
+          MoneyToReceiveController(storage: storage, db: db),
+        );
+        await Future.wait([
+          financeCtrl.ready,
+          borrowedCtrl.ready,
+          receiveCtrl.ready,
+        ]);
+
+        // 1. Previous borrowed amount: ₹100 (even from a prior month!)
+        borrowedCtrl.addBorrowed(
           personName: 'Friend',
           amount: 100,
-          borrowedDate: DateTime(2026, 12, 2),
+          borrowedDate: DateTime(2026, 11, 20),
         );
-        await borrowedA.recordRepayment(
-          borrowId: borrowedA.entries.first.id,
+        final loanId = borrowedCtrl.entries.first.id;
+
+        // 2. Repayment of ₹100 happens BEFORE new freelance income
+        final repErr = await borrowedCtrl.recordRepayment(
+          borrowId: loanId,
           amount: 100,
           date: DateTime(2026, 12, 5),
-          financeController: financeA,
+          note: 'Returned loan',
+          financeController: financeCtrl,
+        );
+        expect(repErr, isNull);
+
+        // Repayment appears in expense history under Loan Repayment, debt = ₹0
+        expect(financeCtrl.expenses.length, 1);
+        expect(
+          financeCtrl.expenses.first.category,
+          FinanceController.borrowedRepaymentCategory,
+        );
+        expect(financeCtrl.expenses.first.amount, 100);
+        expect(borrowedCtrl.findById(loanId)?.remainingAmount, 0);
+        expect(borrowedCtrl.pendingBorrowedAsOfDate(DateTime(2026, 12, 5)), 0);
+        expect(
+          financeCtrl.normalExpensesFor(DateTime(2026, 12), borrowedCtrl),
+          0,
         );
 
-        expect(financeA.incomeFor(dec), 300);
-        expect(financeA.expensesFor(dec), 100);
-        expect(borrowedA.repaymentsFor(dec), 100);
-        expect(borrowedA.pendingBorrowedAsOf(dec), 0);
-        expect(borrowedA.unexpensedRepaymentsFor(dec, financeA), 0);
+        // 3. New freelance income received afterwards: ₹300
+        financeCtrl.addIncome(
+          title: 'Freelance',
+          amount: 300,
+          date: DateTime(2026, 12, 10),
+        );
+        final dec = DateTime(2026, 12);
+
+        // Prior repayment is NOT deducted from the new ₹300 income
+        expect(financeCtrl.incomeFor(dec), 300);
+        expect(financeCtrl.expensesFor(dec), 100);
+        expect(borrowedCtrl.repaymentsFor(dec), 100);
+        expect(borrowedCtrl.pendingBorrowedAsOf(dec), 0);
         expect(
-          financeA.netAvailableBalanceWithTracking(
+          financeCtrl.cashBalanceAsOf(
+            DateTime(2026, 12, 10),
+            borrowedController: borrowedCtrl,
+            receiveController: receiveCtrl,
+          ),
+          300,
+        );
+        expect(
+          financeCtrl.netAvailableBalanceWithTracking(
             dec,
-            borrowedController: borrowedA,
-            receiveController: receiveA,
+            borrowedController: borrowedCtrl,
+            receiveController: receiveCtrl,
+          ),
+          300,
+        );
+
+        // 4. New normal expense of ₹50 added afterwards -> available balance becomes ₹250
+        financeCtrl.addExpense(
+          title: 'Snacks',
+          category: 'Food',
+          amount: 50,
+          date: DateTime(2026, 12, 12),
+        );
+
+        expect(financeCtrl.expensesFor(dec), 150);
+        expect(financeCtrl.normalExpensesFor(dec, borrowedCtrl), 50);
+        expect(
+          financeCtrl.netAvailableBalanceWithTracking(
+            dec,
+            borrowedController: borrowedCtrl,
+            receiveController: receiveCtrl,
+          ),
+          250,
+        );
+
+        // Verify mid-month date cutoff still sees ₹300 on Dec 10 before Dec 12 expense
+        expect(
+          financeCtrl.netAvailableBalanceAsOf(
+            DateTime(2026, 12, 10),
+            borrowedController: borrowedCtrl,
+            receiveController: receiveCtrl,
+          ),
+          300,
+        );
+
+        // 5. Out-of-order backdated entry: adding a Dec 2 normal expense (₹20) still replays chronologically
+        financeCtrl.addExpense(
+          title: 'Bus',
+          category: 'Travel',
+          amount: 20,
+          date: DateTime(2026, 12, 2),
+        );
+        expect(
+          financeCtrl.netAvailableBalanceAsOf(
+            DateTime(2026, 12, 10),
+            borrowedController: borrowedCtrl,
+            receiveController: receiveCtrl,
+          ),
+          280,
+        );
+        expect(
+          financeCtrl.netAvailableBalanceWithTracking(
+            dec,
+            borrowedController: borrowedCtrl,
+            receiveController: receiveCtrl,
+          ),
+          230,
+        );
+
+        await db.close();
+      },
+    );
+
+    test(
+      'borrowing 200 on 23/12, spending 200 on Rent on 23/12, and receiving 500 income on 26/12 yields 500 cash balance and 200 pending debt with carry-forward',
+      () async {
+        final dbPath = p.join(
+          tempDir.path,
+          'borrowed_200_rent_500_inc_${DateTime.now().microsecondsSinceEpoch}.db',
+        );
+        var db = LocalDatabase.custom(databasePath: dbPath);
+        await db.initialize();
+        final backend = LocalAuthBackend(db: db);
+
+        var financeCtrl = Get.put(
+          FinanceController(backend: backend, storage: storage, db: db),
+        );
+        var borrowedCtrl = Get.put(
+          BorrowedMoneyController(storage: storage, db: db),
+        );
+        var receiveCtrl = Get.put(
+          MoneyToReceiveController(storage: storage, db: db),
+        );
+        await Future.wait([
+          financeCtrl.ready,
+          borrowedCtrl.ready,
+          receiveCtrl.ready,
+        ]);
+
+        final dec = DateTime(2026, 12);
+        final jan = DateTime(2027, 1);
+
+        // 1. On 23/12/2026, user borrows ₹200 -> Balance 200, Income 0, Debt 200
+        borrowedCtrl.addBorrowed(
+          personName: 'Lender',
+          amount: 200,
+          borrowedDate: DateTime(2026, 12, 23),
+        );
+        final loanId = borrowedCtrl.entries.first.id;
+        expect(
+          financeCtrl.netAvailableBalanceAsOf(
+            DateTime(2026, 12, 23),
+            borrowedController: borrowedCtrl,
+            receiveController: receiveCtrl,
           ),
           200,
         );
+        expect(financeCtrl.incomeFor(dec), 0);
+        expect(borrowedCtrl.pendingBorrowedAsOf(dec), 200);
 
-        // Case B: Earlier example (5000 income, 4100 borrowed, 4000 repaid -> 100 pending => 1100)
+        // 2. On 23/12/2026, user spends ₹200 on Rent -> Balance 0, Income 0, Debt 200
+        financeCtrl.addExpense(
+          title: 'Rent',
+          category: 'Rent',
+          amount: 200,
+          date: DateTime(2026, 12, 23),
+        );
+
+        // Spending borrowed money does NOT reduce pending loan
+        expect(borrowedCtrl.pendingBorrowedAsOf(dec), 200);
+        expect(
+          financeCtrl.cashBalanceAsOf(
+            DateTime(2026, 12, 23),
+            borrowedController: borrowedCtrl,
+            receiveController: receiveCtrl,
+          ),
+          0,
+        );
+        expect(
+          financeCtrl.netAvailableBalanceAsOf(
+            DateTime(2026, 12, 23),
+            borrowedController: borrowedCtrl,
+            receiveController: receiveCtrl,
+          ),
+          0,
+        );
+
+        // 3. On 26/12/2026, user receives ₹500 as Income -> Balance 500, Income 500, Debt 200
+        financeCtrl.addIncome(
+          title: 'Income',
+          amount: 500,
+          date: DateTime(2026, 12, 26),
+        );
+
+        // 4. User has NOT repaid the ₹200 loan
+        expect(borrowedCtrl.borrowedFor(dec), 200);
+        expect(financeCtrl.incomeFor(dec), 500);
+        expect(financeCtrl.expensesFor(dec), 200);
+        expect(financeCtrl.normalExpensesFor(dec, borrowedCtrl), 200);
+        expect(borrowedCtrl.repaymentsFor(dec), 0);
+        expect(borrowedCtrl.pendingBorrowedAsOf(dec), 200);
+        expect(
+          financeCtrl.cashBalanceWithTracking(
+            dec,
+            borrowedController: borrowedCtrl,
+            receiveController: receiveCtrl,
+          ),
+          500,
+        );
+        expect(
+          financeCtrl.netAvailableBalanceWithTracking(
+            dec,
+            borrowedController: borrowedCtrl,
+            receiveController: receiveCtrl,
+          ),
+          500,
+        );
+
+        // Carry-forward into January 2027 preserves ₹500 cash & ₹200 pending debt
+        expect(
+          financeCtrl.cashBalanceWithTracking(
+            jan,
+            borrowedController: borrowedCtrl,
+            receiveController: receiveCtrl,
+          ),
+          500,
+        );
+        expect(borrowedCtrl.pendingBorrowedAsOf(jan), 200);
+
+        // Repaying ₹200 in Jan 2027 reduces cash to ₹300 and debt to ₹0 without double counting
+        final repErr = await borrowedCtrl.recordRepayment(
+          borrowId: loanId,
+          amount: 200,
+          date: DateTime(2027, 1, 5),
+          financeController: financeCtrl,
+        );
+        expect(repErr, isNull);
+        expect(borrowedCtrl.pendingBorrowedAsOf(jan), 0);
+        expect(
+          financeCtrl.cashBalanceWithTracking(
+            jan,
+            borrowedController: borrowedCtrl,
+            receiveController: receiveCtrl,
+          ),
+          300,
+        );
+        expect(
+          financeCtrl.netAvailableBalanceWithTracking(
+            jan,
+            borrowedController: borrowedCtrl,
+            receiveController: receiveCtrl,
+          ),
+          300,
+        );
+        // December remains unaffected by January repayment
+        expect(
+          financeCtrl.cashBalanceWithTracking(
+            dec,
+            borrowedController: borrowedCtrl,
+            receiveController: receiveCtrl,
+          ),
+          500,
+        );
+        expect(borrowedCtrl.pendingBorrowedAsOf(dec), 200);
+
+        // Verify SQLite persistence across restart
+        await db.close();
         Get.reset();
         Get.testMode = true;
-        final storageB = await createTestStorage();
-        final financeB = Get.put(FinanceController(storage: storageB));
-        final borrowedB = Get.put(BorrowedMoneyController(storage: storageB));
-        final receiveB = Get.put(MoneyToReceiveController(storage: storageB));
 
-        financeB.addIncome(
-          title: 'Salary',
-          amount: 5000,
-          date: DateTime(2026, 12, 1),
+        db = LocalDatabase.custom(databasePath: dbPath);
+        await db.initialize();
+        final backend2 = LocalAuthBackend(db: db);
+        financeCtrl = Get.put(
+          FinanceController(backend: backend2, storage: storage, db: db),
         );
-        borrowedB.addBorrowed(
-          personName: 'Vikram',
-          amount: 4100,
-          borrowedDate: DateTime(2026, 12, 2),
+        borrowedCtrl = Get.put(
+          BorrowedMoneyController(storage: storage, db: db),
         );
-        await borrowedB.recordRepayment(
-          borrowId: borrowedB.entries.first.id,
-          amount: 4000,
-          date: DateTime(2026, 12, 5),
-          financeController: financeB,
+        receiveCtrl = Get.put(
+          MoneyToReceiveController(storage: storage, db: db),
         );
+        await Future.wait([
+          financeCtrl.ready,
+          borrowedCtrl.ready,
+          receiveCtrl.ready,
+        ]);
 
-        expect(financeB.incomeFor(dec), 5000);
-        expect(financeB.expensesFor(dec), 4000);
-        expect(borrowedB.repaymentsFor(dec), 4000);
-        expect(borrowedB.pendingBorrowedAsOf(dec), 100);
-        expect(borrowedB.unexpensedRepaymentsFor(dec, financeB), 0);
         expect(
-          financeB.netAvailableBalanceWithTracking(
+          financeCtrl.cashBalanceWithTracking(
             dec,
-            borrowedController: borrowedB,
-            receiveController: receiveB,
+            borrowedController: borrowedCtrl,
+            receiveController: receiveCtrl,
           ),
-          1100,
+          500,
         );
+        expect(borrowedCtrl.pendingBorrowedAsOf(dec), 200);
+        expect(
+          financeCtrl.cashBalanceWithTracking(
+            jan,
+            borrowedController: borrowedCtrl,
+            receiveController: receiveCtrl,
+          ),
+          300,
+        );
+        expect(borrowedCtrl.pendingBorrowedAsOf(jan), 0);
+
+        await db.close();
       },
     );
   });
@@ -1200,7 +1462,7 @@ void main() {
         expect(financeCtrl.incomeFor(now), 10000);
 
         // Verify FinanceScreen shows exact balances without Remaining Cash Balance row:
-        // Net Available Balance = ₹6100.00 (10000 - 4000 + 100)
+        // Available Balance = ₹10100.00 (10000 + 4100 - 4000)
         // Monthly Income = ₹10000.00, Monthly Expenses = ₹4000.00
         // Borrowed Money = ₹4100.00, Pending Repayment = ₹100.00, Repaid this month = ₹4000.00
         await tester.pumpWidget(GetMaterialApp(home: FinanceScreen()));
@@ -1208,7 +1470,7 @@ void main() {
 
         expect(find.text('Remaining Cash Balance'), findsNothing);
         expect(find.text('Net Available Balance'), findsOneWidget);
-        expect(find.text('₹6100.00'), findsOneWidget);
+        expect(find.text('₹10100.00'), findsOneWidget);
         expect(find.text('₹10000.00'), findsOneWidget);
         expect(find.text('₹4100.00'), findsOneWidget);
         expect(find.text('₹4000.00'), findsOneWidget);
@@ -1230,9 +1492,8 @@ void main() {
     );
 
     testWidgets(
-      'FinanceScreen renders Net Available Balance = ₹200 for 300-100+0 and ₹1100 for 5000-4000+100',
+      'FinanceScreen keeps ₹300 freelance income intact after prior ₹100 loan repayment and drops to ₹250 after ₹50 expense',
       (tester) async {
-        // 1. ₹300 - ₹100 + ₹0 = ₹200
         final financeCtrl = Get.put(FinanceController(storage: storage));
         final borrowedCtrl = Get.put(BorrowedMoneyController(storage: storage));
         Get.put(MoneyToReceiveController(storage: storage));
@@ -1243,69 +1504,106 @@ void main() {
         Get.put(ReminderController());
 
         final now = DateTime.now();
-        financeCtrl.addIncome(title: 'Income', amount: 300, date: now);
+        final todayStart = DateTime(now.year, now.month, now.day);
         borrowedCtrl.addBorrowed(
           personName: 'Friend',
           amount: 100,
-          borrowedDate: now,
+          borrowedDate: todayStart.subtract(const Duration(days: 5)),
         );
-        await borrowedCtrl.recordRepayment(
+        borrowedCtrl.addRepayment(
           borrowId: borrowedCtrl.entries.first.id,
           amount: 100,
-          date: now,
+          date: todayStart.subtract(const Duration(days: 2)),
           financeController: financeCtrl,
+        );
+        financeCtrl.addIncome(
+          title: 'Freelance',
+          amount: 300,
+          date: todayStart,
         );
 
         await tester.pumpWidget(GetMaterialApp(home: FinanceScreen()));
         await tester.pumpAndSettle();
 
         expect(find.text('Net Available Balance'), findsOneWidget);
-        expect(find.text('₹200.00'), findsOneWidget);
-        expect(find.text('₹300.00'), findsOneWidget);
+        expect(find.text('₹300.00'), findsWidgets);
         expect(find.text('₹100.00'), findsWidgets);
         expect(find.text('Repaid this month: ₹100.00'), findsOneWidget);
         expect(find.text('After pending liabilities (₹0.00)'), findsOneWidget);
 
-        // 2. ₹5,000 - ₹4,000 + ₹100 = ₹1,100
-        Get.reset();
-        Get.testMode = true;
-        final storage2 = await createTestStorage();
-        final financeCtrl2 = Get.put(FinanceController(storage: storage2));
-        final borrowedCtrl2 = Get.put(
-          BorrowedMoneyController(storage: storage2),
+        // Add ₹50 normal expense afterwards -> Net Available Balance becomes ₹250.00
+        financeCtrl.addExpense(
+          title: 'Coffee',
+          category: 'Food',
+          amount: 50,
+          date: todayStart,
         );
-        Get.put(MoneyToReceiveController(storage: storage2));
-        Get.put(WalletController(storage: storage2));
-        Get.put(BudgetController(storage: storage2));
-        Get.put(SavingsGoalController(storage: storage2));
+        await tester.pumpAndSettle();
+
+        expect(find.text('₹250.00'), findsOneWidget);
+        expect(find.text('₹150.00'), findsOneWidget);
+
+        await tester.scrollUntilVisible(
+          find.text('Repayment to Friend'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('Repayment to Friend'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'FinanceScreen and ReportsScreen display ₹500 Available Balance, ₹500 Income, ₹200 Rent, and ₹200 Pending Debt for 23/12 borrow+rent and 26/12 income',
+      (tester) async {
+        final financeCtrl = Get.put(FinanceController(storage: storage));
+        final borrowedCtrl = Get.put(BorrowedMoneyController(storage: storage));
+        Get.put(MoneyToReceiveController(storage: storage));
+        Get.put(WalletController(storage: storage));
+        Get.put(BudgetController(storage: storage));
+        Get.put(SavingsGoalController(storage: storage));
         Get.put(RecurringTransactionController());
         Get.put(ReminderController());
 
-        financeCtrl2.addIncome(title: 'Salary', amount: 5000, date: now);
-        borrowedCtrl2.addBorrowed(
-          personName: 'Vikram',
-          amount: 4100,
-          borrowedDate: now,
+        financeCtrl.setMonth(DateTime(2026, 12));
+        borrowedCtrl.addBorrowed(
+          personName: 'Lender',
+          amount: 200,
+          borrowedDate: DateTime(2026, 12, 23),
         );
-        await borrowedCtrl2.recordRepayment(
-          borrowId: borrowedCtrl2.entries.first.id,
-          amount: 4000,
-          date: now,
-          financeController: financeCtrl2,
+        financeCtrl.addExpense(
+          title: 'Rent',
+          category: 'Rent',
+          amount: 200,
+          date: DateTime(2026, 12, 23),
+        );
+        financeCtrl.addIncome(
+          title: 'Income',
+          amount: 500,
+          date: DateTime(2026, 12, 26),
         );
 
         await tester.pumpWidget(GetMaterialApp(home: FinanceScreen()));
         await tester.pumpAndSettle();
 
-        expect(find.text('₹1100.00'), findsOneWidget);
-        expect(find.text('₹5000.00'), findsOneWidget);
-        expect(find.text('₹4000.00'), findsOneWidget);
-        expect(find.text('₹100.00'), findsOneWidget);
-        expect(find.text('Repaid this month: ₹4000.00'), findsOneWidget);
-        expect(
-          find.text('After pending liabilities (₹100.00)'),
-          findsOneWidget,
+        expect(find.text('Net Available Balance'), findsOneWidget);
+        expect(find.text('₹500.00'), findsWidgets);
+        expect(find.text('₹200.00'), findsWidgets);
+        expect(find.text('Repaid this month: ₹0.00'), findsOneWidget);
+
+        await tester.pumpWidget(GetMaterialApp(home: ReportsScreen()));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Cash Balance'), findsOneWidget);
+        expect(find.text('₹500.00'), findsWidgets);
+        expect(find.text('₹200.00'), findsWidgets);
+
+        await tester.scrollUntilVisible(
+          find.text('Overall Borrowed Pending'),
+          200,
+          scrollable: find.byType(Scrollable).first,
         );
+        expect(find.text('Overall Borrowed Pending'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

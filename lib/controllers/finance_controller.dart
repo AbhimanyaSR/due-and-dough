@@ -182,6 +182,145 @@ class FinanceController extends GetxController {
   double balanceFor(DateTime month) =>
       roundCurrency(incomeFor(month) - expensesFor(month));
 
+  DateTime _endOfMonth(DateTime month) =>
+      DateTime(month.year, month.month + 1, 0, 23, 59, 59, 999);
+
+  DateTime _normalizeCutoff(DateTime asOf) {
+    if (asOf.hour == 0 &&
+        asOf.minute == 0 &&
+        asOf.second == 0 &&
+        asOf.millisecond == 0 &&
+        asOf.microsecond == 0) {
+      return DateTime(asOf.year, asOf.month, asOf.day, 23, 59, 59, 999);
+    }
+    return asOf;
+  }
+
+  /// Returns true when [expense] represents a borrowed-money repayment rather
+  /// than a normal living expense, preventing double deduction in cash balance.
+  bool isLoanRepaymentExpense(
+    ExpenseEntry expense, [
+    BorrowedMoneyController? borrowedController,
+  ]) {
+    if (borrowedController != null &&
+        borrowedController.findRepaymentByExpenseId(expense.id) != null) {
+      return true;
+    }
+    if (expense.category == borrowedRepaymentCategory) {
+      if (borrowedController == null || borrowedController.entries.isNotEmpty) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Normal (non-repayment) expenses during [month].
+  double normalExpensesFor(
+    DateTime month, [
+    BorrowedMoneyController? borrowedController,
+  ]) => roundCurrency(
+    expenses
+        .where(
+          (e) =>
+              sameMonth(e.date, month) &&
+              !isLoanRepaymentExpense(e, borrowedController),
+        )
+        .fold<double>(0.0, (s, e) => s + e.amount),
+  );
+
+  /// Calculates available cash as of [asOf] by replaying actual cash movements
+  /// in chronological transaction-date order up to [asOf].
+  ///
+  /// Loan repayments are separated from normal expenses so a repayment is
+  /// deducted once on its repayment date and never double-deducted from later
+  /// income.
+  double cashBalanceAsOf(
+    DateTime asOf, {
+    BorrowedMoneyController? borrowedController,
+    MoneyToReceiveController? receiveController,
+  }) {
+    final cutoff = _normalizeCutoff(asOf);
+    final events = <({DateTime date, int priority, double delta})>[];
+
+    for (final inc in incomes) {
+      if (!inc.date.isAfter(cutoff)) {
+        events.add((date: inc.date, priority: 1, delta: inc.amount));
+      }
+    }
+    for (final exp in expenses) {
+      if (!exp.date.isAfter(cutoff) &&
+          !isLoanRepaymentExpense(exp, borrowedController)) {
+        events.add((date: exp.date, priority: 3, delta: -exp.amount));
+      }
+    }
+    if (borrowedController != null) {
+      for (final entry in borrowedController.entries) {
+        if (!entry.borrowedDate.isAfter(cutoff)) {
+          events.add((
+            date: entry.borrowedDate,
+            priority: 0,
+            delta: entry.amount,
+          ));
+        }
+        for (final rep in entry.repayments) {
+          if (!rep.date.isAfter(cutoff)) {
+            events.add((date: rep.date, priority: 2, delta: -rep.amount));
+          }
+        }
+      }
+    }
+    if (receiveController != null) {
+      for (final entry in receiveController.entries) {
+        if (!entry.givenDate.isAfter(cutoff)) {
+          events.add((
+            date: entry.givenDate,
+            priority: 3,
+            delta: -entry.amount,
+          ));
+        }
+        for (final payment in entry.repayments) {
+          if (!payment.date.isAfter(cutoff)) {
+            events.add((
+              date: payment.date,
+              priority: 1,
+              delta: payment.amount,
+            ));
+          }
+        }
+      }
+    }
+
+    events.sort((a, b) {
+      final dateCmp = a.date.compareTo(b.date);
+      if (dateCmp != 0) return dateCmp;
+      return a.priority.compareTo(b.priority);
+    });
+
+    double runningCash = 0.0;
+    for (final event in events) {
+      runningCash = roundCurrency(runningCash + event.delta);
+    }
+    return runningCash;
+  }
+
+  /// Available Balance as of [asOf] equals the continuous chronological
+  /// running cash balance across all cash movements up to [asOf]
+  /// (Opening balance + borrowed received + earned income + lent repayments
+  /// received - normal expenses - loan repayments - money lent).
+  /// Pending debt is tracked separately without reducing current available cash.
+  double netAvailableBalanceAsOf(
+    DateTime asOf, {
+    BorrowedMoneyController? borrowedController,
+    MoneyToReceiveController? receiveController,
+  }) {
+    final cutoff = _normalizeCutoff(asOf);
+    return cashBalanceAsOf(
+      cutoff,
+      borrowedController: borrowedController,
+      receiveController: receiveController,
+    );
+  }
+
   /// Cash Balance = Income + Borrowed Received + Lent Repayments Received - Expenses - Borrowed Repayments - Money Lent
   double cashBalanceFor(
     DateTime month, {
@@ -200,8 +339,8 @@ class FinanceController extends GetxController {
     );
   }
 
-  /// Net Available Balance = Monthly Income - Non-repayment Expenses - Repaid Borrowed Money - Money Lent + Pending Repayment
-  /// (Avoids subtracting borrowed repayments twice when they are also recorded in Monthly Expenses.)
+  /// Available Balance based on actual cash movements (pending liabilities
+  /// are tracked separately and not double-deducted from current cash).
   double netAvailableBalanceFor(
     DateTime month, {
     required double borrowedReceived,
@@ -210,13 +349,12 @@ class FinanceController extends GetxController {
     double lentGiven = 0.0,
     double lentReceived = 0.0,
   }) {
-    return roundCurrency(
-      incomeFor(month) +
-          lentReceived -
-          expensesFor(month) -
-          repayments -
-          lentGiven +
-          pendingBorrowed,
+    return cashBalanceFor(
+      month,
+      borrowedReceived: borrowedReceived,
+      repayments: repayments,
+      lentGiven: lentGiven,
+      lentReceived: lentReceived,
     );
   }
 
@@ -224,10 +362,9 @@ class FinanceController extends GetxController {
     DateTime month,
     BorrowedMoneyController borrowedController,
   ) {
-    return cashBalanceFor(
-      month,
-      borrowedReceived: borrowedController.borrowedFor(month),
-      repayments: borrowedController.unexpensedRepaymentsFor(month, this),
+    return cashBalanceAsOf(
+      _endOfMonth(month),
+      borrowedController: borrowedController,
     );
   }
 
@@ -235,11 +372,9 @@ class FinanceController extends GetxController {
     DateTime month,
     BorrowedMoneyController borrowedController,
   ) {
-    return netAvailableBalanceFor(
-      month,
-      borrowedReceived: borrowedController.borrowedFor(month),
-      repayments: borrowedController.unexpensedRepaymentsFor(month, this),
-      pendingBorrowed: borrowedController.pendingBorrowedAsOf(month),
+    return netAvailableBalanceAsOf(
+      _endOfMonth(month),
+      borrowedController: borrowedController,
     );
   }
 
@@ -248,12 +383,10 @@ class FinanceController extends GetxController {
     required BorrowedMoneyController borrowedController,
     required MoneyToReceiveController receiveController,
   }) {
-    return cashBalanceFor(
-      month,
-      borrowedReceived: borrowedController.borrowedFor(month),
-      repayments: borrowedController.unexpensedRepaymentsFor(month, this),
-      lentGiven: receiveController.givenFor(month),
-      lentReceived: receiveController.receivedFor(month),
+    return cashBalanceAsOf(
+      _endOfMonth(month),
+      borrowedController: borrowedController,
+      receiveController: receiveController,
     );
   }
 
@@ -262,13 +395,10 @@ class FinanceController extends GetxController {
     required BorrowedMoneyController borrowedController,
     required MoneyToReceiveController receiveController,
   }) {
-    return netAvailableBalanceFor(
-      month,
-      borrowedReceived: borrowedController.borrowedFor(month),
-      repayments: borrowedController.unexpensedRepaymentsFor(month, this),
-      pendingBorrowed: borrowedController.pendingBorrowedAsOf(month),
-      lentGiven: receiveController.givenFor(month),
-      lentReceived: receiveController.receivedFor(month),
+    return netAvailableBalanceAsOf(
+      _endOfMonth(month),
+      borrowedController: borrowedController,
+      receiveController: receiveController,
     );
   }
 

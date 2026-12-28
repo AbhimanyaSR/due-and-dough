@@ -243,6 +243,34 @@ class BorrowedMoneyController extends GetxController {
     return pending <= 0 ? 0.0 : pending;
   }
 
+  /// Cumulative borrowed amount with `borrowedDate <= asOf`.
+  double borrowedUpToDate(DateTime asOf) => roundCurrency(
+    entries
+        .where((e) => !e.borrowedDate.isAfter(asOf))
+        .fold<double>(0.0, (sum, e) => sum + e.amount),
+  );
+
+  /// Cumulative repayments with `date <= asOf`.
+  double repaymentsUpToDate(DateTime asOf) {
+    double sum = 0.0;
+    for (final entry in entries) {
+      for (final repayment in entry.repayments) {
+        if (!repayment.date.isAfter(asOf)) {
+          sum += repayment.amount;
+        }
+      }
+    }
+    return roundCurrency(sum);
+  }
+
+  /// Pending borrowed amount on or before exact timestamp [asOf].
+  double pendingBorrowedAsOfDate(DateTime asOf) {
+    final pending = roundCurrency(
+      borrowedUpToDate(asOf) - repaymentsUpToDate(asOf),
+    );
+    return pending <= 0 ? 0.0 : pending;
+  }
+
   double totalBorrowedOverall() =>
       roundCurrency(entries.fold<double>(0.0, (sum, e) => sum + e.amount));
 

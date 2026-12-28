@@ -262,7 +262,7 @@ void main() {
           ),
           8100,
         );
-        // Net available = 10000 + 600 - 3000 - 1500 + 2000 (pending borrowed) = 8100
+        // Available Balance = 10000 + 2000 + 600 - 3000 - 1500 = 8100
         expect(
           financeCtrl.netAvailableBalanceWithTracking(
             dec,
