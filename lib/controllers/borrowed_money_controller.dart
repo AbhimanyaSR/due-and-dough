@@ -2,7 +2,11 @@ import 'dart:async';
 
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
+import 'package:todo_app/controllers/finance_controller.dart';
+import 'package:todo_app/controllers/wallet_controller.dart';
 import 'package:todo_app/models/borrowed_money_model.dart';
+import 'package:todo_app/models/finance_model.dart';
+import 'package:todo_app/models/wallet_model.dart';
 import 'package:todo_app/services/local_database.dart';
 
 class BorrowedMoneyController extends GetxController {
@@ -15,6 +19,8 @@ class BorrowedMoneyController extends GetxController {
 
   final Completer<void> _readyCompleter = Completer<void>();
   bool _mutatedBeforeLoad = false;
+  final Set<String> _inFlightBorrowIds = <String>{};
+  final Set<String> _processedIdempotencyKeys = <String>{};
 
   BorrowedMoneyController({GetStorage? storage, LocalDatabase? db})
     : _storage = storage ?? GetStorage(),
@@ -158,6 +164,44 @@ class BorrowedMoneyController extends GetxController {
     return roundCurrency(sum);
   }
 
+  /// Repayments in [month] that do NOT already have a linked expense in
+  /// [financeController], preventing double-deduction in cash balance.
+  double unexpensedRepaymentsFor(
+    DateTime month,
+    FinanceController financeController,
+  ) {
+    final expenseIds = financeController.expenses.map((e) => e.id).toSet();
+    double sum = 0.0;
+    for (final entry in entries) {
+      for (final repayment in entry.repayments) {
+        if (!sameMonth(repayment.date, month)) continue;
+        final hasLinkedExpense =
+            repayment.expenseId != null &&
+            repayment.expenseId!.isNotEmpty &&
+            expenseIds.contains(repayment.expenseId);
+        if (!hasLinkedExpense) {
+          sum += repayment.amount;
+        }
+      }
+    }
+    return roundCurrency(sum);
+  }
+
+  /// Finds the loan and repayment associated with [expenseId], if any.
+  ({String borrowId, RepaymentEntry repayment})? findRepaymentByExpenseId(
+    String expenseId,
+  ) {
+    if (expenseId.isEmpty) return null;
+    for (final entry in entries) {
+      for (final repayment in entry.repayments) {
+        if (repayment.expenseId == expenseId) {
+          return (borrowId: entry.id, repayment: repayment);
+        }
+      }
+    }
+    return null;
+  }
+
   /// Total repaid against loans that were borrowed in [month].
   double repaymentsForMonthLoans(DateTime month) => roundCurrency(
     entries
@@ -243,7 +287,7 @@ class BorrowedMoneyController extends GetxController {
     entries.assignAll(updated);
     _mutatedBeforeLoad = true;
     if (_db.isOpen) {
-      _db.trackWrite(_db.upsertBorrowedEntry(entry));
+      _db.enqueueWrite(() => _db.upsertBorrowedEntry(entry));
     } else {
       _persistToStorage();
     }
@@ -299,7 +343,7 @@ class BorrowedMoneyController extends GetxController {
     entries.assignAll(updated);
     _mutatedBeforeLoad = true;
     if (_db.isOpen) {
-      _db.trackWrite(_db.upsertBorrowedEntry(updatedEntry));
+      _db.enqueueWrite(() => _db.upsertBorrowedEntry(updatedEntry));
     } else {
       _persistToStorage();
     }
@@ -310,38 +354,136 @@ class BorrowedMoneyController extends GetxController {
     entries.removeWhere((e) => e.id == id);
     _mutatedBeforeLoad = true;
     if (_db.isOpen) {
-      _db.trackWrite(_db.deleteBorrowedEntry(id));
+      _db.enqueueWrite(() => _db.deleteBorrowedEntry(id));
     } else {
       _persistToStorage();
     }
   }
 
-  String? addRepayment({
+  FinanceController? _resolveFinanceController(FinanceController? override) =>
+      override ??
+      (Get.isRegistered<FinanceController>()
+          ? Get.find<FinanceController>()
+          : null);
+
+  WalletController? _resolveWalletController(WalletController? override) =>
+      override ??
+      (Get.isRegistered<WalletController>()
+          ? Get.find<WalletController>()
+          : null);
+
+  String? _normalizedIdempotencyKey(String borrowId, String? rawKey) {
+    final trimmed = rawKey?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    return '$borrowId::$trimmed';
+  }
+
+  ({
+    String? error,
+    int index,
+    BorrowedMoneyEntry? existing,
+    double appliedAmount,
+    String? walletId,
+    String? walletName,
+  })
+  _validateRepayment({
     required String borrowId,
     required double amount,
     required DateTime date,
-    String note = '',
+    String? walletId,
+    WalletController? walletController,
+    String? idempotencyKey,
   }) {
     final index = entries.indexWhere((e) => e.id == borrowId);
     if (index == -1) {
-      return 'Borrowed record not found.';
+      return (
+        error: 'Borrowed record not found.',
+        index: -1,
+        existing: null,
+        appliedAmount: 0.0,
+        walletId: null,
+        walletName: null,
+      );
     }
 
     final existing = entries[index];
+    final cleanIdemKey = idempotencyKey?.trim();
+    final scopedKey = _normalizedIdempotencyKey(borrowId, cleanIdemKey);
+    if (scopedKey != null &&
+        (_processedIdempotencyKeys.contains(scopedKey) ||
+            existing.repayments.any((r) => r.idempotencyKey == cleanIdemKey))) {
+      return (
+        error: 'Duplicate repayment request ignored.',
+        index: index,
+        existing: existing,
+        appliedAmount: 0.0,
+        walletId: null,
+        walletName: null,
+      );
+    }
+
     final remaining = existing.remainingAmount;
     if (remaining <= 0.009) {
-      return 'This borrowed amount is already fully paid.';
+      return (
+        error: 'This borrowed amount is already fully paid.',
+        index: index,
+        existing: existing,
+        appliedAmount: 0.0,
+        walletId: null,
+        walletName: null,
+      );
     }
 
     final cleanAmount = roundCurrency(amount);
     if (cleanAmount <= 0) {
-      return 'Repayment amount must be greater than zero.';
+      return (
+        error: 'Repayment amount must be greater than zero.',
+        index: index,
+        existing: existing,
+        appliedAmount: 0.0,
+        walletId: null,
+        walletName: null,
+      );
     }
     if (cleanAmount > remaining + 0.009) {
-      return 'Repayment cannot exceed pending balance (₹${remaining.toStringAsFixed(2)}).';
+      return (
+        error:
+            'Repayment cannot exceed pending balance (₹${remaining.toStringAsFixed(2)}).',
+        index: index,
+        existing: existing,
+        appliedAmount: 0.0,
+        walletId: null,
+        walletName: null,
+      );
     }
     if (_dateOnly(date).isBefore(_dateOnly(existing.borrowedDate))) {
-      return 'Repayment date cannot be earlier than the borrowed date.';
+      return (
+        error: 'Repayment date cannot be earlier than the borrowed date.',
+        index: index,
+        existing: existing,
+        appliedAmount: 0.0,
+        walletId: null,
+        walletName: null,
+      );
+    }
+
+    final cleanWalletId = (walletId != null && walletId.trim().isNotEmpty)
+        ? walletId.trim()
+        : null;
+    String? resolvedWalletName;
+    if (cleanWalletId != null) {
+      final wallet = walletController?.findById(cleanWalletId);
+      if (walletController != null && wallet == null) {
+        return (
+          error: 'Selected wallet/account not found.',
+          index: index,
+          existing: existing,
+          appliedAmount: 0.0,
+          walletId: null,
+          walletName: null,
+        );
+      }
+      resolvedWalletName = wallet?.name;
     }
 
     // Clamp tiny rounding difference when paying the exact remaining balance.
@@ -349,43 +491,350 @@ class BorrowedMoneyController extends GetxController {
         ? remaining
         : cleanAmount;
 
+    return (
+      error: null,
+      index: index,
+      existing: existing,
+      appliedAmount: appliedAmount,
+      walletId: cleanWalletId,
+      walletName: resolvedWalletName,
+    );
+  }
+
+  ({RepaymentEntry repayment, ExpenseEntry expense}) _buildRepaymentRecords({
+    required BorrowedMoneyEntry existing,
+    required double appliedAmount,
+    required DateTime date,
+    required String note,
+    String? walletId,
+    String? walletName,
+    String? idempotencyKey,
+    FinanceController? financeController,
+  }) {
+    final expense = financeController != null
+        ? financeController.createBorrowedRepaymentExpense(
+            personName: existing.personName,
+            amount: appliedAmount,
+            date: date,
+            walletId: walletId,
+            walletName: walletName,
+          )
+        : ExpenseEntry(
+            id: 'exp_${_nextId()}',
+            title: 'Repayment to ${existing.personName}',
+            category: FinanceController.borrowedRepaymentCategory,
+            amount: appliedAmount,
+            date: date,
+            walletId: walletId,
+            walletName: walletName,
+          );
+
+    final cleanIdemKey = idempotencyKey?.trim();
     final repayment = RepaymentEntry(
       id: _nextId(),
       amount: appliedAmount,
       date: date,
       note: note.trim(),
+      walletId: walletId,
+      walletName: walletName,
+      expenseId: expense.id,
+      idempotencyKey: (cleanIdemKey != null && cleanIdemKey.isNotEmpty)
+          ? cleanIdemKey
+          : null,
     );
 
-    final updatedRepayments = [repayment, ...existing.repayments]
-      ..sort((a, b) => b.date.compareTo(a.date));
+    return (repayment: repayment, expense: expense);
+  }
 
-    final updatedEntry = existing.copyWith(repayments: updatedRepayments);
-    entries[index] = updatedEntry;
-    _mutatedBeforeLoad = true;
-    if (_db.isOpen) {
-      _db.trackWrite(_db.upsertBorrowedEntry(updatedEntry));
-    } else {
-      _persistToStorage();
+  /// Atomically records a borrowed-money repayment, deducts from [walletId]
+  /// (if selected), and creates an expense transaction in finance history.
+  Future<String?> recordRepayment({
+    required String borrowId,
+    required double amount,
+    required DateTime date,
+    String note = '',
+    String? walletId,
+    WalletController? walletController,
+    FinanceController? financeController,
+    String? idempotencyKey,
+    Future<void> Function()? beforeCommit,
+  }) async {
+    if (_inFlightBorrowIds.contains(borrowId)) {
+      return 'Repayment is already being processed.';
     }
-    return null;
+    _inFlightBorrowIds.add(borrowId);
+
+    try {
+      final fc = _resolveFinanceController(financeController);
+      final wc = _resolveWalletController(walletController);
+
+      await ready;
+      if (fc != null) await fc.ready;
+      if (wc != null) await wc.ready;
+      if (_db.isOpen) {
+        await _db.flush();
+      }
+
+      final check = _validateRepayment(
+        borrowId: borrowId,
+        amount: amount,
+        date: date,
+        walletId: walletId,
+        walletController: wc,
+        idempotencyKey: idempotencyKey,
+      );
+      if (check.error != null) return check.error;
+
+      final existing = check.existing!;
+      final records = _buildRepaymentRecords(
+        existing: existing,
+        appliedAmount: check.appliedAmount,
+        date: date,
+        note: note,
+        walletId: check.walletId,
+        walletName: check.walletName,
+        idempotencyKey: idempotencyKey,
+        financeController: fc,
+      );
+
+      final scopedKey = _normalizedIdempotencyKey(borrowId, idempotencyKey);
+
+      if (_db.isOpen) {
+        try {
+          final result = await _db.recordBorrowedRepaymentAtomic(
+            borrowId: borrowId,
+            repayment: records.repayment,
+            expense: records.expense,
+            walletId: check.walletId,
+            beforeCommit: beforeCommit,
+          );
+          final latestIdx = entries.indexWhere((e) => e.id == borrowId);
+          if (latestIdx != -1) {
+            entries[latestIdx] = result.updatedEntry;
+          }
+          _mutatedBeforeLoad = true;
+          if (scopedKey != null) {
+            _processedIdempotencyKeys.add(scopedKey);
+          }
+          fc?.recordExternalExpense(result.expense, persist: false);
+          if (result.updatedWallet != null) {
+            wc?.applyWalletAccountInMemory(result.updatedWallet!);
+          }
+          return null;
+        } catch (e) {
+          return e.toString().replaceFirst('Bad state: ', '');
+        }
+      }
+
+      // GetStorage / in-memory fallback with snapshot rollback on failure.
+      final entriesSnapshot = List<BorrowedMoneyEntry>.from(entries);
+      final expensesSnapshot = fc != null
+          ? List<ExpenseEntry>.from(fc.expenses)
+          : null;
+      final walletsSnapshot = wc != null
+          ? List<WalletAccount>.from(wc.wallets)
+          : null;
+
+      try {
+        final updatedRepayments = [records.repayment, ...existing.repayments]
+          ..sort((a, b) => b.date.compareTo(a.date));
+        entries[check.index] = existing.copyWith(repayments: updatedRepayments);
+        _mutatedBeforeLoad = true;
+        _persistToStorage();
+
+        fc?.recordExternalExpense(records.expense, persist: true);
+        if (check.walletId != null) {
+          wc?.applyWalletDeltaInMemory(
+            check.walletId!,
+            -check.appliedAmount,
+            persist: true,
+          );
+        }
+        if (scopedKey != null) {
+          _processedIdempotencyKeys.add(scopedKey);
+        }
+        return null;
+      } catch (e) {
+        entries.assignAll(entriesSnapshot);
+        _persistToStorage();
+        if (fc != null && expensesSnapshot != null) {
+          fc.restoreExpensesSnapshot(expensesSnapshot);
+        }
+        if (wc != null && walletsSnapshot != null) {
+          wc.restoreWalletsSnapshot(walletsSnapshot);
+        }
+        return 'Failed to save repayment: $e';
+      }
+    } finally {
+      _inFlightBorrowIds.remove(borrowId);
+    }
+  }
+
+  /// Synchronous repayment API (used by existing synchronous callers/tests).
+  /// Updates borrowed balance, expense history, and optional wallet atomically
+  /// with snapshot rollback if the queued SQLite transaction fails.
+  String? addRepayment({
+    required String borrowId,
+    required double amount,
+    required DateTime date,
+    String note = '',
+    String? walletId,
+    WalletController? walletController,
+    FinanceController? financeController,
+    String? idempotencyKey,
+  }) {
+    if (_inFlightBorrowIds.contains(borrowId)) {
+      return 'Repayment is already being processed.';
+    }
+
+    final fc = _resolveFinanceController(financeController);
+    final wc = _resolveWalletController(walletController);
+
+    final check = _validateRepayment(
+      borrowId: borrowId,
+      amount: amount,
+      date: date,
+      walletId: walletId,
+      walletController: wc,
+      idempotencyKey: idempotencyKey,
+    );
+    if (check.error != null) return check.error;
+
+    final existing = check.existing!;
+    final records = _buildRepaymentRecords(
+      existing: existing,
+      appliedAmount: check.appliedAmount,
+      date: date,
+      note: note,
+      walletId: check.walletId,
+      walletName: check.walletName,
+      idempotencyKey: idempotencyKey,
+      financeController: fc,
+    );
+
+    final entriesSnapshot = List<BorrowedMoneyEntry>.from(entries);
+    final expensesSnapshot = fc != null
+        ? List<ExpenseEntry>.from(fc.expenses)
+        : null;
+    final walletsSnapshot = wc != null
+        ? List<WalletAccount>.from(wc.wallets)
+        : null;
+    final scopedKey = _normalizedIdempotencyKey(borrowId, idempotencyKey);
+
+    try {
+      final updatedRepayments = [records.repayment, ...existing.repayments]
+        ..sort((a, b) => b.date.compareTo(a.date));
+      final updatedEntry = existing.copyWith(repayments: updatedRepayments);
+      entries[check.index] = updatedEntry;
+      _mutatedBeforeLoad = true;
+      if (scopedKey != null) {
+        _processedIdempotencyKeys.add(scopedKey);
+      }
+
+      fc?.recordExternalExpense(records.expense, persist: !_db.isOpen);
+      if (check.walletId != null) {
+        wc?.applyWalletDeltaInMemory(
+          check.walletId!,
+          -check.appliedAmount,
+          persist: !_db.isOpen,
+        );
+      }
+
+      if (_db.isOpen) {
+        _db.enqueueWrite(() async {
+          try {
+            await _db.recordBorrowedRepaymentAtomic(
+              borrowId: borrowId,
+              repayment: records.repayment,
+              expense: records.expense,
+              walletId: check.walletId,
+            );
+          } catch (_) {
+            entries.assignAll(entriesSnapshot);
+            if (scopedKey != null) {
+              _processedIdempotencyKeys.remove(scopedKey);
+            }
+            if (fc != null && expensesSnapshot != null) {
+              fc.restoreExpensesSnapshot(expensesSnapshot);
+            }
+            if (wc != null && walletsSnapshot != null) {
+              wc.restoreWalletsSnapshot(walletsSnapshot);
+            }
+            rethrow;
+          }
+        });
+      } else {
+        _persistToStorage();
+      }
+      return null;
+    } catch (e) {
+      entries.assignAll(entriesSnapshot);
+      if (scopedKey != null) {
+        _processedIdempotencyKeys.remove(scopedKey);
+      }
+      if (fc != null && expensesSnapshot != null) {
+        fc.restoreExpensesSnapshot(expensesSnapshot);
+      }
+      if (wc != null && walletsSnapshot != null) {
+        wc.restoreWalletsSnapshot(walletsSnapshot);
+      }
+      if (!_db.isOpen) {
+        _persistToStorage();
+      }
+      return 'Failed to save repayment: $e';
+    }
   }
 
   void deleteRepayment({
     required String borrowId,
     required String repaymentId,
+    FinanceController? financeController,
+    WalletController? walletController,
   }) {
     final index = entries.indexWhere((e) => e.id == borrowId);
     if (index == -1) return;
 
     final existing = entries[index];
+    RepaymentEntry? removed;
+    for (final r in existing.repayments) {
+      if (r.id == repaymentId) {
+        removed = r;
+        break;
+      }
+    }
+    if (removed == null) return;
+
     final updatedRepayments = existing.repayments
         .where((r) => r.id != repaymentId)
         .toList();
     final updatedEntry = existing.copyWith(repayments: updatedRepayments);
     entries[index] = updatedEntry;
     _mutatedBeforeLoad = true;
+    if (removed.idempotencyKey != null) {
+      _processedIdempotencyKeys.remove('$borrowId::${removed.idempotencyKey}');
+    }
+
+    final fc = _resolveFinanceController(financeController);
+    final wc = _resolveWalletController(walletController);
+
+    if (removed.expenseId != null && removed.expenseId!.isNotEmpty) {
+      fc?.removeExpenseInMemory(removed.expenseId!, persist: !_db.isOpen);
+    }
+    if (removed.walletId != null && removed.walletId!.isNotEmpty) {
+      wc?.applyWalletDeltaInMemory(
+        removed.walletId!,
+        removed.amount,
+        persist: !_db.isOpen,
+      );
+    }
+
     if (_db.isOpen) {
-      _db.trackWrite(_db.upsertBorrowedEntry(updatedEntry));
+      _db.enqueueWrite(() async {
+        await _db.deleteBorrowedRepaymentAtomic(
+          borrowId: borrowId,
+          repaymentId: repaymentId,
+        );
+      });
     } else {
       _persistToStorage();
     }

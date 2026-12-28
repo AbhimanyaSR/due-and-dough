@@ -416,7 +416,10 @@ void main() {
         // 2000 + 1500 - 700 - 300 (goal) - 15 (recurring) = 2485
         expect(wallets.primaryWallet?.currentBalance, 2485);
         expect(finance.incomes.length, 1);
-        expect(finance.expenses.length, 2); // Rent + recurring Cloud Storage
+        expect(
+          finance.expenses.length,
+          3,
+        ); // Rent + recurring Cloud Storage + borrowed repayment
         expect(budgets.budgetForMonth(now)?.monthlyBudgetLimit, 1800);
         expect(goals.goals.first.currentAmount, 300);
         expect(goals.contributions.length, 1);

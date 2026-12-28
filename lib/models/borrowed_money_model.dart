@@ -36,12 +36,20 @@ class RepaymentEntry {
   final double amount;
   final DateTime date;
   final String note;
+  final String? walletId;
+  final String? walletName;
+  final String? expenseId;
+  final String? idempotencyKey;
 
   RepaymentEntry({
     required this.id,
     required this.amount,
     required this.date,
     this.note = '',
+    this.walletId,
+    this.walletName,
+    this.expenseId,
+    this.idempotencyKey,
   });
 
   RepaymentEntry copyWith({
@@ -49,21 +57,47 @@ class RepaymentEntry {
     double? amount,
     DateTime? date,
     String? note,
+    String? walletId,
+    String? walletName,
+    String? expenseId,
+    String? idempotencyKey,
   }) {
     return RepaymentEntry(
       id: id ?? this.id,
       amount: amount ?? this.amount,
       date: date ?? this.date,
       note: note ?? this.note,
+      walletId: walletId ?? this.walletId,
+      walletName: walletName ?? this.walletName,
+      expenseId: expenseId ?? this.expenseId,
+      idempotencyKey: idempotencyKey ?? this.idempotencyKey,
     );
   }
 
   factory RepaymentEntry.fromJson(Map<String, dynamic> json) {
+    final rawWalletId = (json['walletId'] ?? json['wallet_id'])?.toString();
+    final rawWalletName = (json['walletName'] ?? json['wallet_name'])
+        ?.toString();
+    final rawExpenseId = (json['expenseId'] ?? json['expense_id'])?.toString();
+    final rawIdempotencyKey =
+        (json['idempotencyKey'] ?? json['idempotency_key'])?.toString();
     return RepaymentEntry(
       id: json['id']?.toString() ?? '',
       amount: roundCurrency((json['amount'] as num?)?.toDouble() ?? 0.0),
       date: DateTime.tryParse(json['date']?.toString() ?? '') ?? DateTime.now(),
       note: json['note']?.toString() ?? '',
+      walletId: rawWalletId != null && rawWalletId.isNotEmpty
+          ? rawWalletId
+          : null,
+      walletName: rawWalletName != null && rawWalletName.isNotEmpty
+          ? rawWalletName
+          : null,
+      expenseId: rawExpenseId != null && rawExpenseId.isNotEmpty
+          ? rawExpenseId
+          : null,
+      idempotencyKey: rawIdempotencyKey != null && rawIdempotencyKey.isNotEmpty
+          ? rawIdempotencyKey
+          : null,
     );
   }
 
@@ -72,6 +106,10 @@ class RepaymentEntry {
     'amount': roundCurrency(amount),
     'date': date.toIso8601String(),
     'note': note,
+    if (walletId != null) 'walletId': walletId,
+    if (walletName != null) 'walletName': walletName,
+    if (expenseId != null) 'expenseId': expenseId,
+    if (idempotencyKey != null) 'idempotencyKey': idempotencyKey,
   };
 }
 

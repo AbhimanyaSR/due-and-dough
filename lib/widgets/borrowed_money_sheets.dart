@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
 import 'package:todo_app/controllers/borrowed_money_controller.dart';
+import 'package:todo_app/controllers/finance_controller.dart';
+import 'package:todo_app/controllers/wallet_controller.dart';
 import 'package:todo_app/models/borrowed_money_model.dart';
+import 'package:todo_app/models/wallet_model.dart';
 import 'package:todo_app/widgets/finance_formatters.dart';
 
 /// Shows a modal bottom sheet to create or edit a [BorrowedMoneyEntry].
@@ -234,9 +238,25 @@ Future<bool> showRepaymentFormSheet(
   BuildContext context, {
   required BorrowedMoneyController controller,
   required BorrowedMoneyEntry entry,
+  WalletController? walletController,
+  FinanceController? financeController,
 }) async {
   final amountCtrl = TextEditingController();
   final noteCtrl = TextEditingController();
+
+  final resolvedWalletCtrl =
+      walletController ??
+      (Get.isRegistered<WalletController>()
+          ? Get.find<WalletController>()
+          : null);
+  final resolvedFinanceCtrl =
+      financeController ??
+      (Get.isRegistered<FinanceController>()
+          ? Get.find<FinanceController>()
+          : null);
+  final availableWallets =
+      resolvedWalletCtrl?.wallets.toList() ?? const <WalletAccount>[];
+  String? selectedWalletId = resolvedWalletCtrl?.primaryWallet?.id;
 
   final now = DateTime.now();
   final borrowedOnly = DateTime(
@@ -250,7 +270,9 @@ Future<bool> showRepaymentFormSheet(
       : now;
 
   final formKey = GlobalKey<FormState>();
+  final submissionKey = 'ui_${DateTime.now().microsecondsSinceEpoch}';
   String? submitError;
+  bool isSubmitting = false;
   bool saved = false;
 
   await showModalBottomSheet(
@@ -321,12 +343,13 @@ Future<bool> showRepaymentFormSheet(
                   prefixIcon: const Icon(Icons.payments_outlined),
                   border: const OutlineInputBorder(),
                   suffixIcon: TextButton(
-                    onPressed: () {
-                      amountCtrl.text = entry.remainingAmount.toStringAsFixed(
-                        2,
-                      );
-                      setState(() => submitError = null);
-                    },
+                    onPressed: isSubmitting
+                        ? null
+                        : () {
+                            amountCtrl.text = entry.remainingAmount
+                                .toStringAsFixed(2);
+                            setState(() => submitError = null);
+                          },
                     child: const Text('Pay Full'),
                   ),
                 ),
@@ -341,22 +364,55 @@ Future<bool> showRepaymentFormSheet(
                   return null;
                 },
               ),
+              if (availableWallets.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String?>(
+                  initialValue: selectedWalletId,
+                  decoration: const InputDecoration(
+                    labelText: 'Wallet / Account',
+                    prefixIcon: Icon(Icons.account_balance_wallet_outlined),
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('Unassigned (No wallet update)'),
+                    ),
+                    ...availableWallets.map(
+                      (w) => DropdownMenuItem<String?>(
+                        value: w.id,
+                        child: Text(
+                          '${w.name} (${formatMoney(w.currentBalance, currencyCode: w.currency)})',
+                        ),
+                      ),
+                    ),
+                  ],
+                  onChanged: isSubmitting
+                      ? null
+                      : (v) => setState(() {
+                          selectedWalletId = v;
+                          submitError = null;
+                        }),
+                ),
+              ],
               const SizedBox(height: 12),
               OutlinedButton.icon(
-                onPressed: () async {
-                  final picked = await showDatePicker(
-                    context: ctx,
-                    initialDate: repaymentDate,
-                    firstDate: borrowedOnly,
-                    lastDate: DateTime(2100),
-                  );
-                  if (picked != null) {
-                    setState(() {
-                      repaymentDate = picked;
-                      submitError = null;
-                    });
-                  }
-                },
+                onPressed: isSubmitting
+                    ? null
+                    : () async {
+                        final picked = await showDatePicker(
+                          context: ctx,
+                          initialDate: repaymentDate,
+                          firstDate: borrowedOnly,
+                          lastDate: DateTime(2100),
+                        );
+                        if (picked != null) {
+                          setState(() {
+                            repaymentDate = picked;
+                            submitError = null;
+                          });
+                        }
+                      },
                 icon: const Icon(Icons.calendar_today, size: 18),
                 label: Text(
                   'Repayment Date: ${formatShortDate(repaymentDate)}',
@@ -380,22 +436,39 @@ Future<bool> showRepaymentFormSheet(
               ],
               const SizedBox(height: 16),
               FilledButton.icon(
-                onPressed: () {
-                  if (!formKey.currentState!.validate()) return;
-                  final amount = double.parse(amountCtrl.text.trim());
-                  final error = controller.addRepayment(
-                    borrowId: entry.id,
-                    amount: amount,
-                    date: repaymentDate,
-                    note: noteCtrl.text.trim(),
-                  );
-                  if (error != null) {
-                    setState(() => submitError = error);
-                    return;
-                  }
-                  saved = true;
-                  Navigator.of(sheetCtx).pop();
-                },
+                onPressed: isSubmitting
+                    ? null
+                    : () async {
+                        if (!formKey.currentState!.validate()) return;
+                        setState(() {
+                          isSubmitting = true;
+                          submitError = null;
+                        });
+                        final amount = double.parse(amountCtrl.text.trim());
+                        final error = await controller.recordRepayment(
+                          borrowId: entry.id,
+                          amount: amount,
+                          date: repaymentDate,
+                          note: noteCtrl.text.trim(),
+                          walletId: selectedWalletId,
+                          walletController: resolvedWalletCtrl,
+                          financeController: resolvedFinanceCtrl,
+                          idempotencyKey: submissionKey,
+                        );
+                        if (error != null) {
+                          if (ctx.mounted) {
+                            setState(() {
+                              submitError = error;
+                              isSubmitting = false;
+                            });
+                          }
+                          return;
+                        }
+                        saved = true;
+                        if (sheetCtx.mounted) {
+                          Navigator.of(sheetCtx).pop();
+                        }
+                      },
                 icon: const Icon(Icons.check),
                 label: const Text('Save Repayment'),
               ),

@@ -21,7 +21,7 @@ import 'package:todo_app/models/wallet_model.dart';
 /// records, budgets, savings goals, recurring transactions, and reminders)
 /// persisted locally on device across app restarts.
 class LocalDatabase {
-  static const int _schemaVersion = 1;
+  static const int _schemaVersion = 2;
   static const String _defaultDbName = 'due_and_dough_local.db';
   static const String _migrationMetaKey = 'getstorage_migrated_v1';
   static const String localUserId = 'local_owner';
@@ -34,6 +34,7 @@ class LocalDatabase {
   Database? _db;
   Future<Database>? _openingFuture;
   final List<Future<void>> _pendingWrites = <Future<void>>[];
+  Future<void> _writeTail = Future<void>.value();
 
   LocalDatabase._({String? databasePathOverride, bool inMemory = false})
     : _databasePathOverride = databasePathOverride,
@@ -105,7 +106,53 @@ class LocalDatabase {
       onCreate: (db, version) async {
         await _createSchema(db);
       },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await _ensureColumn(
+            db,
+            'borrowed_repayments',
+            'wallet_id',
+            'TEXT NULL',
+          );
+          await _ensureColumn(
+            db,
+            'borrowed_repayments',
+            'wallet_name',
+            'TEXT NULL',
+          );
+          await _ensureColumn(
+            db,
+            'borrowed_repayments',
+            'expense_id',
+            'TEXT NULL',
+          );
+          await _ensureColumn(
+            db,
+            'borrowed_repayments',
+            'idempotency_key',
+            'TEXT NULL',
+          );
+          await db.execute(
+            'CREATE UNIQUE INDEX IF NOT EXISTS idx_borrowed_repay_idempotency '
+            'ON borrowed_repayments(borrow_id, idempotency_key) '
+            'WHERE idempotency_key IS NOT NULL',
+          );
+        }
+      },
     );
+  }
+
+  Future<void> _ensureColumn(
+    Database db,
+    String table,
+    String column,
+    String definition,
+  ) async {
+    final columns = await db.rawQuery('PRAGMA table_info($table)');
+    final exists = columns.any((c) => c['name']?.toString() == column);
+    if (!exists) {
+      await db.execute('ALTER TABLE $table ADD COLUMN $column $definition');
+    }
   }
 
   Future<void> initialize() async {
@@ -126,6 +173,18 @@ class LocalDatabase {
           _pendingWrites.remove(wrapped);
         });
     _pendingWrites.add(wrapped);
+  }
+
+  /// Runs [action] strictly after previously enqueued writes so dependent
+  /// synchronous controller calls execute in deterministic order.
+  void enqueueWrite(Future<void> Function() action) {
+    final next = _writeTail.then((_) => action());
+    _writeTail = next.catchError((Object e, StackTrace st) {
+      if (kDebugMode) {
+        debugPrint('[LocalDatabase] Queued write error: $e');
+      }
+    });
+    trackWrite(next);
   }
 
   Future<void> flush() async {
@@ -238,11 +297,20 @@ class LocalDatabase {
         amount REAL NOT NULL,
         date TEXT NOT NULL,
         note TEXT NOT NULL DEFAULT '',
+        wallet_id TEXT NULL,
+        wallet_name TEXT NULL,
+        expense_id TEXT NULL,
+        idempotency_key TEXT NULL,
         FOREIGN KEY (borrow_id) REFERENCES borrowed_money(id) ON DELETE CASCADE
       )
     ''');
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_borrowed_repay_parent ON borrowed_repayments(borrow_id)',
+    );
+    await db.execute(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_borrowed_repay_idempotency '
+      'ON borrowed_repayments(borrow_id, idempotency_key) '
+      'WHERE idempotency_key IS NOT NULL',
     );
 
     await db.execute('''
@@ -480,6 +548,10 @@ class LocalDatabase {
                 'amount': rep.amount,
                 'date': rep.date.toIso8601String(),
                 'note': rep.note,
+                'wallet_id': rep.walletId,
+                'wallet_name': rep.walletName,
+                'expense_id': rep.expenseId,
+                'idempotency_key': rep.idempotencyKey,
               }, conflictAlgorithm: ConflictAlgorithm.ignore);
             }
           }
@@ -1163,6 +1235,10 @@ class LocalDatabase {
     final repaymentsByBorrow = <String, List<RepaymentEntry>>{};
     for (final r in repaymentRows) {
       final parentId = r['borrow_id']?.toString() ?? '';
+      final rawWalletId = r['wallet_id']?.toString();
+      final rawWalletName = r['wallet_name']?.toString();
+      final rawExpenseId = r['expense_id']?.toString();
+      final rawIdemKey = r['idempotency_key']?.toString();
       repaymentsByBorrow
           .putIfAbsent(parentId, () => [])
           .add(
@@ -1173,6 +1249,18 @@ class LocalDatabase {
                   DateTime.tryParse(r['date']?.toString() ?? '') ??
                   DateTime.now(),
               note: r['note']?.toString() ?? '',
+              walletId: rawWalletId != null && rawWalletId.isNotEmpty
+                  ? rawWalletId
+                  : null,
+              walletName: rawWalletName != null && rawWalletName.isNotEmpty
+                  ? rawWalletName
+                  : null,
+              expenseId: rawExpenseId != null && rawExpenseId.isNotEmpty
+                  ? rawExpenseId
+                  : null,
+              idempotencyKey: rawIdemKey != null && rawIdemKey.isNotEmpty
+                  ? rawIdemKey
+                  : null,
             ),
           );
     }
@@ -1218,8 +1306,283 @@ class LocalDatabase {
           'amount': roundCurrency(rep.amount),
           'date': rep.date.toIso8601String(),
           'note': rep.note,
+          'wallet_id': rep.walletId,
+          'wallet_name': rep.walletName,
+          'expense_id': rep.expenseId,
+          'idempotency_key': rep.idempotencyKey,
         }, conflictAlgorithm: ConflictAlgorithm.replace);
       }
+    });
+  }
+
+  /// Atomically records a borrowed-money repayment, inserts the corresponding
+  /// expense transaction, and deducts [repayment.amount] from [walletId] (if set).
+  ///
+  /// Any validation failure or SQLite error rolls back all three writes so
+  /// borrowed records, transactions, and wallet balances cannot diverge.
+  Future<
+    ({
+      BorrowedMoneyEntry updatedEntry,
+      ExpenseEntry expense,
+      WalletAccount? updatedWallet,
+    })
+  >
+  recordBorrowedRepaymentAtomic({
+    required String borrowId,
+    required RepaymentEntry repayment,
+    required ExpenseEntry expense,
+    String? walletId,
+    Future<void> Function()? beforeCommit,
+  }) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final borrowRows = await txn.query(
+        'borrowed_money',
+        where: 'id = ?',
+        whereArgs: [borrowId],
+        limit: 1,
+      );
+      if (borrowRows.isEmpty) {
+        throw StateError('Borrowed record not found.');
+      }
+      final bRow = borrowRows.first;
+      final borrowedAmount = roundCurrency(
+        (bRow['amount'] as num?)?.toDouble() ?? 0.0,
+      );
+      final borrowedDate =
+          DateTime.tryParse(bRow['borrowed_date']?.toString() ?? '') ??
+          DateTime.now();
+      final rawDue = bRow['due_date']?.toString() ?? '';
+
+      final existingRepRows = await txn.query(
+        'borrowed_repayments',
+        where: 'borrow_id = ?',
+        whereArgs: [borrowId],
+        orderBy: 'date DESC',
+      );
+
+      final existingRepayments = <RepaymentEntry>[];
+      double totalRepaid = 0.0;
+      for (final r in existingRepRows) {
+        final existingId = r['id']?.toString() ?? '';
+        final existingIdemKey = r['idempotency_key']?.toString();
+        if (existingId == repayment.id ||
+            (repayment.idempotencyKey != null &&
+                repayment.idempotencyKey!.isNotEmpty &&
+                existingIdemKey == repayment.idempotencyKey)) {
+          throw StateError('Duplicate repayment request ignored.');
+        }
+        final amt = roundCurrency((r['amount'] as num?)?.toDouble() ?? 0.0);
+        totalRepaid = roundCurrency(totalRepaid + amt);
+        final rwId = r['wallet_id']?.toString();
+        final rwName = r['wallet_name']?.toString();
+        final rExpId = r['expense_id']?.toString();
+        existingRepayments.add(
+          RepaymentEntry(
+            id: existingId,
+            amount: amt,
+            date:
+                DateTime.tryParse(r['date']?.toString() ?? '') ??
+                DateTime.now(),
+            note: r['note']?.toString() ?? '',
+            walletId: rwId != null && rwId.isNotEmpty ? rwId : null,
+            walletName: rwName != null && rwName.isNotEmpty ? rwName : null,
+            expenseId: rExpId != null && rExpId.isNotEmpty ? rExpId : null,
+            idempotencyKey:
+                existingIdemKey != null && existingIdemKey.isNotEmpty
+                ? existingIdemKey
+                : null,
+          ),
+        );
+      }
+
+      final remaining = roundCurrency(borrowedAmount - totalRepaid);
+      if (remaining <= 0.009) {
+        throw StateError('This borrowed amount is already fully paid.');
+      }
+      final cleanAmount = roundCurrency(repayment.amount);
+      if (cleanAmount <= 0) {
+        throw StateError('Repayment amount must be greater than zero.');
+      }
+      if (cleanAmount > remaining + 0.009) {
+        throw StateError(
+          'Repayment cannot exceed pending balance (₹${remaining.toStringAsFixed(2)}).',
+        );
+      }
+      final appliedAmount = (cleanAmount - remaining).abs() <= 0.009
+          ? remaining
+          : cleanAmount;
+
+      WalletAccount? updatedWallet;
+      String? resolvedWalletName = repayment.walletName;
+      if (walletId != null && walletId.isNotEmpty) {
+        final walletRows = await txn.query(
+          'wallets',
+          where: 'id = ?',
+          whereArgs: [walletId],
+          limit: 1,
+        );
+        if (walletRows.isEmpty) {
+          throw StateError('Selected wallet/account not found.');
+        }
+        final wRow = walletRows.first;
+        final wallet = WalletAccount.fromJson({
+          ...wRow,
+          'is_primary': (wRow['is_primary'] as int? ?? 0) == 1,
+          'pendingSync': (wRow['pending_sync'] as int? ?? 0) == 1,
+        });
+        final nextBalance = roundCurrency(
+          wallet.currentBalance - appliedAmount,
+        );
+        updatedWallet = wallet.copyWith(currentBalance: nextBalance);
+        resolvedWalletName =
+            (resolvedWalletName != null && resolvedWalletName.trim().isNotEmpty)
+            ? resolvedWalletName
+            : wallet.name;
+
+        await txn.update(
+          'wallets',
+          {
+            'current_balance': nextBalance,
+            'updated_at': updatedWallet.updatedAt.toIso8601String(),
+          },
+          where: 'id = ?',
+          whereArgs: [walletId],
+        );
+      }
+
+      final finalRepayment = repayment.copyWith(
+        amount: appliedAmount,
+        walletId: walletId,
+        walletName: resolvedWalletName,
+      );
+      final finalExpense = ExpenseEntry(
+        id: expense.id,
+        title: expense.title,
+        category: expense.category,
+        amount: appliedAmount,
+        date: expense.date,
+        walletId: walletId,
+        walletName: resolvedWalletName,
+      );
+
+      await txn.insert('borrowed_repayments', {
+        'id': finalRepayment.id,
+        'borrow_id': borrowId,
+        'amount': roundCurrency(finalRepayment.amount),
+        'date': finalRepayment.date.toIso8601String(),
+        'note': finalRepayment.note,
+        'wallet_id': finalRepayment.walletId,
+        'wallet_name': finalRepayment.walletName,
+        'expense_id': finalRepayment.expenseId,
+        'idempotency_key': finalRepayment.idempotencyKey,
+      }, conflictAlgorithm: ConflictAlgorithm.abort);
+
+      await txn.insert('transactions', {
+        'id': finalExpense.id,
+        'tx_type': 'expense',
+        'title': finalExpense.title,
+        'category': finalExpense.category,
+        'amount': roundCurrency(finalExpense.amount),
+        'occurred_on': finalExpense.date.toIso8601String(),
+        'month_key': monthKeyFor(finalExpense.date),
+        'wallet_id': finalExpense.walletId,
+        'wallet_name': finalExpense.walletName,
+      }, conflictAlgorithm: ConflictAlgorithm.abort);
+
+      if (beforeCommit != null) {
+        await beforeCommit();
+      }
+
+      final updatedRepayments = [finalRepayment, ...existingRepayments]
+        ..sort((a, b) => b.date.compareTo(a.date));
+
+      final updatedEntry = BorrowedMoneyEntry(
+        id: borrowId,
+        personName: bRow['person_name']?.toString() ?? 'Unknown',
+        amount: borrowedAmount,
+        borrowedDate: borrowedDate,
+        dueDate: rawDue.isNotEmpty ? DateTime.tryParse(rawDue) : null,
+        description: bRow['description']?.toString() ?? '',
+        repayments: updatedRepayments,
+      );
+
+      return (
+        updatedEntry: updatedEntry,
+        expense: finalExpense,
+        updatedWallet: updatedWallet,
+      );
+    });
+  }
+
+  /// Atomically deletes a borrowed-money repayment, removes its linked expense
+  /// transaction (if any), and refunds the wallet balance (if any).
+  Future<({String? deletedExpenseId, WalletAccount? updatedWallet})?>
+  deleteBorrowedRepaymentAtomic({
+    required String borrowId,
+    required String repaymentId,
+  }) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'borrowed_repayments',
+        where: 'id = ? AND borrow_id = ?',
+        whereArgs: [repaymentId, borrowId],
+        limit: 1,
+      );
+      if (rows.isEmpty) return null;
+
+      final row = rows.first;
+      final amount = roundCurrency((row['amount'] as num?)?.toDouble() ?? 0.0);
+      final walletId = row['wallet_id']?.toString();
+      final expenseId = row['expense_id']?.toString();
+
+      await txn.delete(
+        'borrowed_repayments',
+        where: 'id = ? AND borrow_id = ?',
+        whereArgs: [repaymentId, borrowId],
+      );
+
+      String? deletedExpenseId;
+      if (expenseId != null && expenseId.isNotEmpty) {
+        await txn.delete(
+          'transactions',
+          where: 'id = ? AND tx_type = ?',
+          whereArgs: [expenseId, 'expense'],
+        );
+        deletedExpenseId = expenseId;
+      }
+
+      WalletAccount? updatedWallet;
+      if (walletId != null && walletId.isNotEmpty && amount > 0) {
+        final walletRows = await txn.query(
+          'wallets',
+          where: 'id = ?',
+          whereArgs: [walletId],
+          limit: 1,
+        );
+        if (walletRows.isNotEmpty) {
+          final wRow = walletRows.first;
+          final wallet = WalletAccount.fromJson({
+            ...wRow,
+            'is_primary': (wRow['is_primary'] as int? ?? 0) == 1,
+            'pendingSync': (wRow['pending_sync'] as int? ?? 0) == 1,
+          });
+          final nextBalance = roundCurrency(wallet.currentBalance + amount);
+          updatedWallet = wallet.copyWith(currentBalance: nextBalance);
+          await txn.update(
+            'wallets',
+            {
+              'current_balance': nextBalance,
+              'updated_at': updatedWallet.updatedAt.toIso8601String(),
+            },
+            where: 'id = ?',
+            whereArgs: [walletId],
+          );
+        }
+      }
+
+      return (deletedExpenseId: deletedExpenseId, updatedWallet: updatedWallet);
     });
   }
 

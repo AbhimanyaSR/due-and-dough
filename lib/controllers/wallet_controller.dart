@@ -405,6 +405,45 @@ class WalletController extends GetxController {
     );
   }
 
+  /// Applies an already-persisted wallet snapshot into reactive memory.
+  void applyWalletAccountInMemory(WalletAccount updated) {
+    final index = wallets.indexWhere((w) => w.id == updated.id);
+    if (index == -1) return;
+    wallets[index] = updated;
+    _mutatedBeforeLoad = true;
+    _persistToStorage();
+  }
+
+  /// Applies a balance delta in reactive memory (used by atomic cross-controller
+  /// operations that handle SQLite persistence themselves).
+  WalletAccount? applyWalletDeltaInMemory(
+    String walletId,
+    double delta, {
+    bool persist = true,
+  }) {
+    final index = wallets.indexWhere((w) => w.id == walletId);
+    if (index == -1) return null;
+    if (delta == 0) return wallets[index];
+
+    final existing = wallets[index];
+    final updated = existing.copyWith(
+      currentBalance: roundCurrency(existing.currentBalance + delta),
+      pendingSync: _activeUserId != null,
+    );
+    wallets[index] = updated;
+    _mutatedBeforeLoad = true;
+    if (persist) {
+      _persistToStorage();
+    }
+    return updated;
+  }
+
+  /// Restores wallet list from a snapshot after an aborted/failed operation.
+  void restoreWalletsSnapshot(List<WalletAccount> snapshot) {
+    wallets.assignAll(snapshot);
+    _persistToStorage();
+  }
+
   Future<void> adjustBalance(String walletId, double delta) async {
     final index = wallets.indexWhere((w) => w.id == walletId);
     if (index == -1 || delta == 0) return;

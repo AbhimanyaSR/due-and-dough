@@ -13,6 +13,8 @@ import 'package:todo_app/services/local_auth_backend.dart';
 import 'package:todo_app/services/local_database.dart';
 
 class FinanceController extends GetxController {
+  static const String borrowedRepaymentCategory = 'Loan Repayment';
+
   final selectedMonth = DateTime(DateTime.now().year, DateTime.now().month).obs;
   final incomes = <IncomeEntry>[].obs;
   final expenses = <ExpenseEntry>[].obs;
@@ -226,7 +228,7 @@ class FinanceController extends GetxController {
     return cashBalanceFor(
       month,
       borrowedReceived: borrowedController.borrowedFor(month),
-      repayments: borrowedController.repaymentsFor(month),
+      repayments: borrowedController.unexpensedRepaymentsFor(month, this),
     );
   }
 
@@ -237,7 +239,7 @@ class FinanceController extends GetxController {
     return netAvailableBalanceFor(
       month,
       borrowedReceived: borrowedController.borrowedFor(month),
-      repayments: borrowedController.repaymentsFor(month),
+      repayments: borrowedController.unexpensedRepaymentsFor(month, this),
       pendingBorrowed: borrowedController.pendingBorrowedAsOf(month),
     );
   }
@@ -250,7 +252,7 @@ class FinanceController extends GetxController {
     return cashBalanceFor(
       month,
       borrowedReceived: borrowedController.borrowedFor(month),
-      repayments: borrowedController.repaymentsFor(month),
+      repayments: borrowedController.unexpensedRepaymentsFor(month, this),
       lentGiven: receiveController.givenFor(month),
       lentReceived: receiveController.receivedFor(month),
     );
@@ -264,7 +266,7 @@ class FinanceController extends GetxController {
     return netAvailableBalanceFor(
       month,
       borrowedReceived: borrowedController.borrowedFor(month),
-      repayments: borrowedController.repaymentsFor(month),
+      repayments: borrowedController.unexpensedRepaymentsFor(month, this),
       pendingBorrowed: borrowedController.pendingBorrowedAsOf(month),
       lentGiven: receiveController.givenFor(month),
       lentReceived: receiveController.receivedFor(month),
@@ -459,9 +461,77 @@ class FinanceController extends GetxController {
     }
   }
 
+  /// Builds a borrowed-money repayment expense without mutating wallets.
+  ExpenseEntry createBorrowedRepaymentExpense({
+    required String personName,
+    required double amount,
+    required DateTime date,
+    String? walletId,
+    String? walletName,
+  }) {
+    final cleanAmount = roundCurrency(amount);
+    final resolvedWalletName =
+        walletName ?? _walletController?.resolveWalletName(walletId);
+    return ExpenseEntry(
+      id: _nextTransactionId(),
+      title: 'Repayment to $personName',
+      category: borrowedRepaymentCategory,
+      amount: cleanAmount,
+      date: date,
+      walletId: walletId,
+      walletName: (resolvedWalletName != null && resolvedWalletName.isNotEmpty)
+          ? resolvedWalletName
+          : null,
+    );
+  }
+
+  /// Inserts an expense into reactive memory without adjusting wallet balances.
+  void recordExternalExpense(ExpenseEntry entry, {bool persist = true}) {
+    if (expenses.any((e) => e.id == entry.id)) return;
+    expenses.insert(0, entry);
+    _mutatedBeforeLoad = true;
+    if (persist) {
+      if (_db.isOpen) {
+        _db.trackWrite(_db.upsertExpense(entry));
+      } else {
+        _persistExpensesToStorage();
+      }
+    }
+  }
+
+  /// Removes an expense from reactive memory after an external atomic delete.
+  void removeExpenseInMemory(String expenseId, {bool persist = true}) {
+    expenses.removeWhere((e) => e.id == expenseId);
+    _mutatedBeforeLoad = true;
+    if (persist && !_db.isOpen) {
+      _persistExpensesToStorage();
+    }
+  }
+
+  /// Restores expenses from a snapshot after an aborted/failed operation.
+  void restoreExpensesSnapshot(List<ExpenseEntry> snapshot) {
+    expenses.assignAll(snapshot);
+    if (!_db.isOpen) {
+      _persistExpensesToStorage();
+    }
+  }
+
   void deleteExpense(String id) {
     final idx = expenses.indexWhere((e) => e.id == id);
     if (idx == -1) return;
+    if (Get.isRegistered<BorrowedMoneyController>()) {
+      final borrowedCtrl = Get.find<BorrowedMoneyController>();
+      final linked = borrowedCtrl.findRepaymentByExpenseId(id);
+      if (linked != null) {
+        borrowedCtrl.deleteRepayment(
+          borrowId: linked.borrowId,
+          repaymentId: linked.repayment.id,
+          financeController: this,
+          walletController: _walletController,
+        );
+        return;
+      }
+    }
     final removed = expenses[idx];
     expenses.removeAt(idx);
     _mutatedBeforeLoad = true;

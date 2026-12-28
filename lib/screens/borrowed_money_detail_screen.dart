@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:todo_app/controllers/borrowed_money_controller.dart';
+import 'package:todo_app/controllers/wallet_controller.dart';
 import 'package:todo_app/models/borrowed_money_model.dart';
 import 'package:todo_app/widgets/borrowed_money_sheets.dart';
 import 'package:todo_app/widgets/finance_formatters.dart';
@@ -288,8 +289,19 @@ class BorrowedMoneyDetailScreen extends StatelessWidget {
                 ),
               )
             else
-              ...entry.repayments.map(
-                (r) => Card(
+              ...entry.repayments.map((r) {
+                final walletLabel = Get.isRegistered<WalletController>()
+                    ? Get.find<WalletController>().resolveWalletName(
+                        r.walletId,
+                        r.walletName,
+                      )
+                    : (r.walletName ?? '');
+                final subtitleParts = <String>[
+                  formatShortDate(r.date),
+                  if (walletLabel.isNotEmpty) walletLabel,
+                  if (r.note.isNotEmpty) r.note,
+                ];
+                return Card(
                   margin: const EdgeInsets.only(bottom: 8),
                   child: ListTile(
                     leading: CircleAvatar(
@@ -303,11 +315,7 @@ class BorrowedMoneyDetailScreen extends StatelessWidget {
                       formatMoney(r.amount),
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
-                    subtitle: Text(
-                      r.note.isNotEmpty
-                          ? '${formatShortDate(r.date)} • ${r.note}'
-                          : formatShortDate(r.date),
-                    ),
+                    subtitle: Text(subtitleParts.join(' • ')),
                     trailing: IconButton(
                       tooltip: 'Delete repayment',
                       onPressed: () =>
@@ -315,8 +323,8 @@ class BorrowedMoneyDetailScreen extends StatelessWidget {
                       icon: const Icon(Icons.delete_outline, size: 20),
                     ),
                   ),
-                ),
-              ),
+                );
+              }),
           ],
         ),
       );

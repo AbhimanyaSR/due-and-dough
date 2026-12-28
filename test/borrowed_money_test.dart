@@ -5,12 +5,22 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
+import 'package:path/path.dart' as p;
 import 'package:todo_app/controllers/borrowed_money_controller.dart';
+import 'package:todo_app/controllers/budget_controller.dart';
 import 'package:todo_app/controllers/finance_controller.dart';
+import 'package:todo_app/controllers/money_to_receive_controller.dart';
+import 'package:todo_app/controllers/recurring_transaction_controller.dart';
+import 'package:todo_app/controllers/reminder_controller.dart';
+import 'package:todo_app/controllers/savings_goal_controller.dart';
+import 'package:todo_app/controllers/wallet_controller.dart';
 import 'package:todo_app/models/borrowed_money_model.dart';
+import 'package:todo_app/models/user_profile_model.dart';
 import 'package:todo_app/screens/borrowed_money_screen.dart';
 import 'package:todo_app/screens/finance_screen.dart';
 import 'package:todo_app/screens/home_screen.dart';
+import 'package:todo_app/services/local_auth_backend.dart';
+import 'package:todo_app/services/local_database.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -181,13 +191,15 @@ void main() {
           date: DateTime(2026, 12, 12),
         );
 
-        // Earned income must NOT include borrowed money
+        // Earned income must NOT include borrowed money or treat repayment as negative income
         expect(financeCtrl.incomeFor(dec), 10000);
-        expect(financeCtrl.expensesFor(dec), 3000);
+        // Repayment (500) is recorded as an expense transaction alongside Rent (3000)
+        expect(financeCtrl.expensesFor(dec), 3500);
         expect(borrowedCtrl.borrowedFor(dec), 2000);
         expect(borrowedCtrl.repaymentsFor(dec), 500);
+        expect(borrowedCtrl.unexpensedRepaymentsFor(dec, financeCtrl), 0);
 
-        // Cash Balance = 10000 + 2000 - 3000 - 500 = 8500
+        // Cash Balance = 10000 + 2000 - 3500 (not deducted twice) = 8500
         expect(financeCtrl.cashBalanceWithBorrowed(dec, borrowedCtrl), 8500);
 
         // Pending Borrowed = 2000 - 500 = 1500
@@ -253,6 +265,324 @@ void main() {
         expect(restoredNovLoan!.totalRepaid, 1000);
         expect(restoredNovLoan.remainingAmount, 2000);
         expect(restoredNovLoan.status, BorrowStatus.partiallyPaid);
+      },
+    );
+
+    test(
+      'partial and full repayments deduct selected wallet once, record expense, persist in SQLite, and do not alter income',
+      () async {
+        final dbPath = p.join(
+          tempDir.path,
+          'borrowed_repayment_sqlite_${DateTime.now().microsecondsSinceEpoch}.db',
+        );
+        var db = LocalDatabase.custom(databasePath: dbPath);
+        await db.initialize();
+        final backend = LocalAuthBackend(db: db);
+
+        var walletCtrl = Get.put(
+          WalletController(backend: backend, storage: storage, db: db),
+        );
+        var financeCtrl = Get.put(
+          FinanceController(backend: backend, storage: storage, db: db),
+        );
+        var borrowedCtrl = Get.put(
+          BorrowedMoneyController(storage: storage, db: db),
+        );
+        await Future.wait([
+          walletCtrl.ready,
+          financeCtrl.ready,
+          borrowedCtrl.ready,
+        ]);
+
+        await walletCtrl.addWallet(
+          name: 'Cash',
+          type: WalletType.cash,
+          openingBalance: 1000,
+          isPrimary: true,
+        );
+        await walletCtrl.addWallet(
+          name: 'HDFC Bank',
+          type: WalletType.bank,
+          openingBalance: 5000,
+        );
+
+        final cashWallet = walletCtrl.wallets.firstWhere(
+          (w) => w.name == 'Cash',
+        );
+        final bankWallet = walletCtrl.wallets.firstWhere(
+          (w) => w.name == 'HDFC Bank',
+        );
+
+        final dec = DateTime(2026, 12);
+        financeCtrl.addIncome(
+          title: 'Salary',
+          amount: 10000,
+          date: DateTime(2026, 12, 1),
+          walletId: bankWallet.id,
+          walletName: bankWallet.name,
+          walletController: walletCtrl,
+        );
+        // Bank balance is now 5000 + 10000 = 15000
+        expect(walletCtrl.findById(bankWallet.id)?.currentBalance, 15000);
+
+        borrowedCtrl.addBorrowed(
+          personName: 'Rohan',
+          amount: 1200,
+          borrowedDate: DateTime(2026, 12, 5),
+        );
+        final loanId = borrowedCtrl.entries.first.id;
+
+        // 1. Partial repayment from non-primary HDFC Bank wallet (450)
+        final partialErr = await borrowedCtrl.recordRepayment(
+          borrowId: loanId,
+          amount: 450,
+          date: DateTime(2026, 12, 10),
+          note: 'NEFT',
+          walletId: bankWallet.id,
+          walletController: walletCtrl,
+          financeController: financeCtrl,
+        );
+        expect(partialErr, isNull);
+
+        var entry = borrowedCtrl.findById(loanId)!;
+        expect(entry.status, BorrowStatus.partiallyPaid);
+        expect(entry.totalRepaid, 450);
+        expect(entry.remainingAmount, 750);
+        expect(walletCtrl.findById(bankWallet.id)?.currentBalance, 14550);
+        expect(walletCtrl.findById(cashWallet.id)?.currentBalance, 1000);
+        expect(financeCtrl.incomeFor(dec), 10000);
+        expect(financeCtrl.expensesFor(dec), 450);
+        expect(financeCtrl.expenses.length, 1);
+        expect(
+          financeCtrl.expenses.first.category,
+          FinanceController.borrowedRepaymentCategory,
+        );
+        expect(financeCtrl.expenses.first.walletId, bankWallet.id);
+        // Cash Balance = 10000 + 1200 - 450 = 10750 (not deducted twice)
+        expect(financeCtrl.cashBalanceWithBorrowed(dec, borrowedCtrl), 10750);
+        expect(
+          financeCtrl.netAvailableBalanceWithBorrowed(dec, borrowedCtrl),
+          10000,
+        );
+
+        // 2. Over-repayment (> 750) must fail without modifying wallet or expenses
+        final overErr = await borrowedCtrl.recordRepayment(
+          borrowId: loanId,
+          amount: 800,
+          date: DateTime(2026, 12, 11),
+          walletId: cashWallet.id,
+          walletController: walletCtrl,
+          financeController: financeCtrl,
+        );
+        expect(overErr, isNotNull);
+        expect(walletCtrl.findById(cashWallet.id)?.currentBalance, 1000);
+        expect(financeCtrl.expenses.length, 1);
+        expect(borrowedCtrl.findById(loanId)?.remainingAmount, 750);
+
+        // 3. Full remaining repayment from Cash wallet (750)
+        final fullErr = await borrowedCtrl.recordRepayment(
+          borrowId: loanId,
+          amount: 750,
+          date: DateTime(2026, 12, 15),
+          note: 'Settled',
+          walletId: cashWallet.id,
+          walletController: walletCtrl,
+          financeController: financeCtrl,
+        );
+        expect(fullErr, isNull);
+
+        entry = borrowedCtrl.findById(loanId)!;
+        expect(entry.status, BorrowStatus.fullyPaid);
+        expect(entry.totalRepaid, 1200);
+        expect(entry.remainingAmount, 0);
+        expect(walletCtrl.findById(cashWallet.id)?.currentBalance, 250);
+        expect(walletCtrl.findById(bankWallet.id)?.currentBalance, 14550);
+        expect(financeCtrl.incomeFor(dec), 10000);
+        expect(financeCtrl.expensesFor(dec), 1200);
+        expect(financeCtrl.expenses.length, 2);
+        expect(financeCtrl.cashBalanceWithBorrowed(dec, borrowedCtrl), 10000);
+        expect(
+          financeCtrl.netAvailableBalanceWithBorrowed(dec, borrowedCtrl),
+          10000,
+        );
+
+        // 4. Reload from SQLite in a fresh session and verify persistence
+        await db.close();
+        Get.reset();
+        Get.testMode = true;
+
+        db = LocalDatabase.custom(databasePath: dbPath);
+        await db.initialize();
+        final backend2 = LocalAuthBackend(db: db);
+        walletCtrl = Get.put(
+          WalletController(backend: backend2, storage: storage, db: db),
+        );
+        financeCtrl = Get.put(
+          FinanceController(backend: backend2, storage: storage, db: db),
+        );
+        borrowedCtrl = Get.put(
+          BorrowedMoneyController(storage: storage, db: db),
+        );
+        await Future.wait([
+          walletCtrl.ready,
+          financeCtrl.ready,
+          borrowedCtrl.ready,
+        ]);
+
+        final restoredLoan = borrowedCtrl.findById(loanId)!;
+        expect(restoredLoan.status, BorrowStatus.fullyPaid);
+        expect(restoredLoan.totalRepaid, 1200);
+        expect(restoredLoan.remainingAmount, 0);
+        expect(walletCtrl.findById(bankWallet.id)?.currentBalance, 14550);
+        expect(walletCtrl.findById(cashWallet.id)?.currentBalance, 250);
+        expect(financeCtrl.expenses.length, 2);
+        expect(financeCtrl.expensesFor(dec), 1200);
+        expect(financeCtrl.incomeFor(dec), 10000);
+        expect(financeCtrl.cashBalanceWithBorrowed(dec, borrowedCtrl), 10000);
+
+        await db.close();
+      },
+    );
+
+    test(
+      'prevents duplicate repayments via idempotency key and concurrent calls, and rolls back atomically on DB failure',
+      () async {
+        final dbPath = p.join(
+          tempDir.path,
+          'borrowed_repayment_atomic_${DateTime.now().microsecondsSinceEpoch}.db',
+        );
+        final db = LocalDatabase.custom(databasePath: dbPath);
+        await db.initialize();
+        final backend = LocalAuthBackend(db: db);
+
+        final walletCtrl = Get.put(
+          WalletController(backend: backend, storage: storage, db: db),
+        );
+        final financeCtrl = Get.put(
+          FinanceController(backend: backend, storage: storage, db: db),
+        );
+        final borrowedCtrl = Get.put(
+          BorrowedMoneyController(storage: storage, db: db),
+        );
+        await Future.wait([
+          walletCtrl.ready,
+          financeCtrl.ready,
+          borrowedCtrl.ready,
+        ]);
+
+        await walletCtrl.addWallet(
+          name: 'Primary Wallet',
+          type: WalletType.upi,
+          openingBalance: 2000,
+          isPrimary: true,
+        );
+        final wallet = walletCtrl.primaryWallet!;
+        final now = DateTime(2026, 12, 10);
+
+        borrowedCtrl.addBorrowed(
+          personName: 'Meera',
+          amount: 1000,
+          borrowedDate: now,
+        );
+        final loanId = borrowedCtrl.entries.first.id;
+
+        // 1. Atomic rollback when SQLite fails mid-transaction
+        final failErr = await borrowedCtrl.recordRepayment(
+          borrowId: loanId,
+          amount: 400,
+          date: now,
+          walletId: wallet.id,
+          walletController: walletCtrl,
+          financeController: financeCtrl,
+          beforeCommit: () async {
+            throw StateError('Simulated SQLite failure');
+          },
+        );
+        expect(failErr, contains('Simulated SQLite failure'));
+        expect(borrowedCtrl.findById(loanId)?.remainingAmount, 1000);
+        expect(borrowedCtrl.findById(loanId)?.repayments, isEmpty);
+        expect(walletCtrl.findById(wallet.id)?.currentBalance, 2000);
+        expect(financeCtrl.expenses, isEmpty);
+
+        // Verify SQLite tables also rolled back completely
+        final dbBorrowed = await db.fetchBorrowedEntries();
+        final dbTxs = await db.fetchTransactions();
+        final dbWallets = await db.fetchWallets();
+        expect(dbBorrowed.first.repayments, isEmpty);
+        expect(dbTxs.expenses, isEmpty);
+        expect(dbWallets.first.currentBalance, 2000);
+
+        // 2. Duplicate prevention with identical idempotencyKey
+        final firstOk = await borrowedCtrl.recordRepayment(
+          borrowId: loanId,
+          amount: 300,
+          date: now,
+          walletId: wallet.id,
+          walletController: walletCtrl,
+          financeController: financeCtrl,
+          idempotencyKey: 'submit_1',
+        );
+        expect(firstOk, isNull);
+
+        final dupErr = await borrowedCtrl.recordRepayment(
+          borrowId: loanId,
+          amount: 300,
+          date: now,
+          walletId: wallet.id,
+          walletController: walletCtrl,
+          financeController: financeCtrl,
+          idempotencyKey: 'submit_1',
+        );
+        expect(dupErr, isNotNull);
+        expect(borrowedCtrl.findById(loanId)?.repayments.length, 1);
+        expect(borrowedCtrl.findById(loanId)?.remainingAmount, 700);
+        expect(walletCtrl.findById(wallet.id)?.currentBalance, 1700);
+        expect(financeCtrl.expenses.length, 1);
+
+        // 3. Concurrent calls for the same loan only process once
+        final concurrentResults = await Future.wait([
+          borrowedCtrl.recordRepayment(
+            borrowId: loanId,
+            amount: 200,
+            date: now,
+            walletId: wallet.id,
+            walletController: walletCtrl,
+            financeController: financeCtrl,
+          ),
+          borrowedCtrl.recordRepayment(
+            borrowId: loanId,
+            amount: 200,
+            date: now,
+            walletId: wallet.id,
+            walletController: walletCtrl,
+            financeController: financeCtrl,
+          ),
+        ]);
+        expect(concurrentResults.where((e) => e == null).length, 1);
+        expect(concurrentResults.where((e) => e != null).length, 1);
+        expect(borrowedCtrl.findById(loanId)?.repayments.length, 2);
+        expect(borrowedCtrl.findById(loanId)?.remainingAmount, 500);
+        expect(walletCtrl.findById(wallet.id)?.currentBalance, 1500);
+        expect(financeCtrl.expenses.length, 2);
+
+        // 4. Deleting a repayment refunds the wallet and deletes linked expense
+        final latestRepaymentId = borrowedCtrl
+            .findById(loanId)!
+            .repayments
+            .first
+            .id;
+        borrowedCtrl.deleteRepayment(
+          borrowId: loanId,
+          repaymentId: latestRepaymentId,
+          financeController: financeCtrl,
+          walletController: walletCtrl,
+        );
+        await db.flush();
+        expect(borrowedCtrl.findById(loanId)?.remainingAmount, 700);
+        expect(walletCtrl.findById(wallet.id)?.currentBalance, 1700);
+        expect(financeCtrl.expenses.length, 1);
+
+        await db.close();
       },
     );
   });
@@ -369,6 +699,88 @@ void main() {
         expect(borrowedCtrl.entries.first.status, BorrowStatus.partiallyPaid);
         expect(borrowedCtrl.entries.first.remainingAmount, 1000.0);
         expect(find.text('Partially Paid'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'repayment sheet deducts selected wallet and updates FinanceScreen totals immediately',
+      (tester) async {
+        final financeCtrl = Get.put(FinanceController(storage: storage));
+        final borrowedCtrl = Get.put(BorrowedMoneyController(storage: storage));
+        Get.put(MoneyToReceiveController(storage: storage));
+        final walletCtrl = Get.put(WalletController(storage: storage));
+        Get.put(BudgetController(storage: storage));
+        Get.put(SavingsGoalController(storage: storage));
+        Get.put(RecurringTransactionController());
+        Get.put(ReminderController());
+
+        await walletCtrl.addWallet(
+          name: 'Everyday Cash',
+          type: WalletType.cash,
+          openingBalance: 3000,
+          isPrimary: true,
+        );
+        final now = DateTime.now();
+        financeCtrl.addIncome(
+          title: 'Salary',
+          amount: 5000,
+          date: now,
+          walletId: walletCtrl.primaryWallet!.id,
+          walletName: walletCtrl.primaryWallet!.name,
+          walletController: walletCtrl,
+        );
+        borrowedCtrl.addBorrowed(
+          personName: 'Karan',
+          amount: 1000,
+          borrowedDate: now,
+        );
+
+        await tester.pumpWidget(
+          const GetMaterialApp(home: BorrowedMoneyScreen()),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Repay'));
+        await tester.pumpAndSettle();
+
+        // Wallet selector defaults to primary wallet
+        expect(find.text('Wallet / Account'), findsOneWidget);
+        expect(find.textContaining('Everyday Cash'), findsOneWidget);
+
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Repayment Amount (₹) *'),
+          '400',
+        );
+        await tester.tap(find.text('Save Repayment'));
+        await tester.pumpAndSettle();
+
+        expect(walletCtrl.primaryWallet?.currentBalance, 7600);
+        expect(financeCtrl.expenses.length, 1);
+        expect(financeCtrl.expenses.first.title, 'Repayment to Karan');
+        expect(financeCtrl.expenses.first.amount, 400);
+        expect(borrowedCtrl.entries.first.remainingAmount, 600);
+
+        // Verify FinanceScreen shows updated totals and the repayment expense immediately
+        await tester.pumpWidget(GetMaterialApp(home: FinanceScreen()));
+        await tester.pumpAndSettle();
+
+        expect(find.text('₹400.00'), findsWidgets);
+        expect(find.text('₹5000.00'), findsWidgets);
+
+        await tester.scrollUntilVisible(
+          find.text('Total Across Accounts'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('₹7600.00'), findsWidgets);
+
+        await tester.scrollUntilVisible(
+          find.text('Repayment to Karan'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('Repayment to Karan'), findsOneWidget);
+        expect(tester.takeException(), isNull);
       },
     );
   });
