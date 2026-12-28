@@ -200,7 +200,8 @@ class FinanceController extends GetxController {
     );
   }
 
-  /// Net Available Balance = Cash Balance - Pending Borrowed Amount
+  /// Net Available Balance = Monthly Income - Non-repayment Expenses - Repaid Borrowed Money - Money Lent + Pending Repayment
+  /// (Avoids subtracting borrowed repayments twice when they are also recorded in Monthly Expenses.)
   double netAvailableBalanceFor(
     DateTime month, {
     required double borrowedReceived,
@@ -210,13 +211,11 @@ class FinanceController extends GetxController {
     double lentReceived = 0.0,
   }) {
     return roundCurrency(
-      cashBalanceFor(
-            month,
-            borrowedReceived: borrowedReceived,
-            repayments: repayments,
-            lentGiven: lentGiven,
-            lentReceived: lentReceived,
-          ) -
+      incomeFor(month) +
+          lentReceived -
+          expensesFor(month) -
+          repayments -
+          lentGiven +
           pendingBorrowed,
     );
   }

@@ -21,7 +21,7 @@ import 'package:todo_app/models/wallet_model.dart';
 /// records, budgets, savings goals, recurring transactions, and reminders)
 /// persisted locally on device across app restarts.
 class LocalDatabase {
-  static const int _schemaVersion = 2;
+  static const int _schemaVersion = 3;
   static const String _defaultDbName = 'due_and_dough_local.db';
   static const String _migrationMetaKey = 'getstorage_migrated_v1';
   static const String localUserId = 'local_owner';
@@ -137,6 +137,43 @@ class LocalDatabase {
             'ON borrowed_repayments(borrow_id, idempotency_key) '
             'WHERE idempotency_key IS NOT NULL',
           );
+        }
+        if (oldVersion < 3) {
+          final legacyRows = await db.rawQuery('''
+            SELECT br.id, br.borrow_id, br.amount, br.date, br.wallet_id, br.wallet_name, bm.person_name
+            FROM borrowed_repayments br
+            INNER JOIN borrowed_money bm ON bm.id = br.borrow_id
+            WHERE br.expense_id IS NULL OR br.expense_id = ''
+          ''');
+          for (final row in legacyRows) {
+            final repId = row['id']?.toString() ?? '';
+            if (repId.isEmpty) continue;
+            final expId = 'brep_exp_$repId';
+            final personName = row['person_name']?.toString() ?? 'Unknown';
+            final amount = roundCurrency(
+              (row['amount'] as num?)?.toDouble() ?? 0.0,
+            );
+            final dateStr =
+                row['date']?.toString() ?? DateTime.now().toIso8601String();
+            final parsedDate = DateTime.tryParse(dateStr) ?? DateTime.now();
+            await db.insert('transactions', {
+              'id': expId,
+              'tx_type': 'expense',
+              'title': 'Repayment to $personName',
+              'category': 'Loan Repayment',
+              'amount': amount,
+              'occurred_on': dateStr,
+              'month_key': monthKeyFor(parsedDate),
+              'wallet_id': row['wallet_id'],
+              'wallet_name': row['wallet_name'],
+            }, conflictAlgorithm: ConflictAlgorithm.ignore);
+            await db.update(
+              'borrowed_repayments',
+              {'expense_id': expId},
+              where: 'id = ?',
+              whereArgs: [repId],
+            );
+          }
         }
       },
     );

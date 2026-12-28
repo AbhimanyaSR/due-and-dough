@@ -269,11 +269,6 @@ class FinanceScreen extends StatelessWidget {
     final lentMonth = receiveController.givenFor(month);
     final pendingToReceive = receiveController.pendingToReceiveAsOf(month);
     final overallToReceive = receiveController.totalPendingOverall();
-    final cashBalance = controller.cashBalanceWithTracking(
-      month,
-      borrowedController: borrowedController,
-      receiveController: receiveController,
-    );
     final netAvailable = controller.netAvailableBalanceWithTracking(
       month,
       borrowedController: borrowedController,
@@ -363,41 +358,6 @@ class FinanceScreen extends StatelessWidget {
                     'After pending liabilities (${formatMoney(pendingBorrowed)})',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Colors.grey.shade700,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .surfaceContainerHighest
-                          .withValues(alpha: 0.45),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            'Remaining Cash Balance',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                        Text(
-                          formatMoney(cashBalance),
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: cashBalance < 0
-                                ? Colors.red
-                                : Colors.blueGrey.shade800,
-                          ),
-                        ),
-                      ],
                     ),
                   ),
                   const SizedBox(height: 16),

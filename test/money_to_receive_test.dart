@@ -262,14 +262,14 @@ void main() {
           ),
           8100,
         );
-        // Net available = 8100 - 2000 (pending borrowed) = 6100
+        // Net available = 10000 + 600 - 3000 - 1500 + 2000 (pending borrowed) = 8100
         expect(
           financeCtrl.netAvailableBalanceWithTracking(
             dec,
             borrowedController: borrowedCtrl,
             receiveController: receiveCtrl,
           ),
-          6100,
+          8100,
         );
       },
     );
