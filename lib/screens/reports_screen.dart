@@ -97,11 +97,13 @@ class ReportsScreen extends StatelessWidget {
         final netEarned = roundCurrency(totalIncome - totalExpenses);
         final cashBalance = financeController.cashBalanceWithTracking(
           month,
+          walletController: walletController,
           borrowedController: borrowedController,
           receiveController: receiveController,
         );
         final netAvailable = financeController.netAvailableBalanceWithTracking(
           month,
+          walletController: walletController,
           borrowedController: borrowedController,
           receiveController: receiveController,
         );

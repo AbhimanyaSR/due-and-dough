@@ -77,6 +77,10 @@ class WalletController extends GetxController {
     wallets.fold<double>(0.0, (sum, w) => sum + w.currentBalance),
   );
 
+  double get totalOpeningBalance => roundCurrency(
+    wallets.fold<double>(0.0, (sum, w) => sum + w.openingBalance),
+  );
+
   WalletAccount? findById(String? id) {
     if (id == null || id.isEmpty) return null;
     for (final w in wallets) {

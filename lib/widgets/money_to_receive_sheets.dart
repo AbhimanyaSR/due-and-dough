@@ -53,7 +53,7 @@ Future<bool> showMoneyToReceiveFormSheet(
               ),
               const SizedBox(height: 6),
               Text(
-                'Money given is not counted as an expense or income. Repayments count as received income when paid back.',
+                'Money given is not counted as an expense or income. Repayments restore available balance without counting as earned income.',
                 style: Theme.of(
                   ctx,
                 ).textTheme.bodySmall?.copyWith(color: Colors.grey.shade700),
@@ -247,7 +247,9 @@ Future<bool> showReceivePaymentFormSheet(
   DateTime receivedDate = todayOnly.isBefore(givenOnly) ? givenOnly : now;
 
   final formKey = GlobalKey<FormState>();
+  final submissionKey = 'mtr_${DateTime.now().microsecondsSinceEpoch}';
   String? submitError;
+  bool isSubmitting = false;
   bool saved = false;
 
   await showModalBottomSheet(
@@ -318,10 +320,13 @@ Future<bool> showReceivePaymentFormSheet(
                   prefixIcon: const Icon(Icons.payments_outlined),
                   border: const OutlineInputBorder(),
                   suffixIcon: TextButton(
-                    onPressed: () {
-                      amountCtrl.text = entry.pendingAmount.toStringAsFixed(2);
-                      setState(() => submitError = null);
-                    },
+                    onPressed: isSubmitting
+                        ? null
+                        : () {
+                            amountCtrl.text = entry.pendingAmount
+                                .toStringAsFixed(2);
+                            setState(() => submitError = null);
+                          },
                     child: const Text('Receive Full'),
                   ),
                 ),
@@ -373,22 +378,32 @@ Future<bool> showReceivePaymentFormSheet(
               ],
               const SizedBox(height: 16),
               FilledButton.icon(
-                onPressed: () {
-                  if (!formKey.currentState!.validate()) return;
-                  final amount = double.parse(amountCtrl.text.trim());
-                  final error = controller.addReceivedPayment(
-                    receiveId: entry.id,
-                    amount: amount,
-                    date: receivedDate,
-                    note: noteCtrl.text.trim(),
-                  );
-                  if (error != null) {
-                    setState(() => submitError = error);
-                    return;
-                  }
-                  saved = true;
-                  Navigator.of(sheetCtx).pop();
-                },
+                onPressed: isSubmitting
+                    ? null
+                    : () {
+                        if (!formKey.currentState!.validate()) return;
+                        setState(() {
+                          isSubmitting = true;
+                          submitError = null;
+                        });
+                        final amount = double.parse(amountCtrl.text.trim());
+                        final error = controller.addReceivedPayment(
+                          receiveId: entry.id,
+                          amount: amount,
+                          date: receivedDate,
+                          note: noteCtrl.text.trim(),
+                          idempotencyKey: submissionKey,
+                        );
+                        if (error != null) {
+                          setState(() {
+                            submitError = error;
+                            isSubmitting = false;
+                          });
+                          return;
+                        }
+                        saved = true;
+                        Navigator.of(sheetCtx).pop();
+                      },
                 icon: const Icon(Icons.check),
                 label: const Text('Save Payment'),
               ),

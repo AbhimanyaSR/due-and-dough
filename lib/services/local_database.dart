@@ -21,7 +21,7 @@ import 'package:todo_app/models/wallet_model.dart';
 /// records, budgets, savings goals, recurring transactions, and reminders)
 /// persisted locally on device across app restarts.
 class LocalDatabase {
-  static const int _schemaVersion = 3;
+  static const int _schemaVersion = 4;
   static const String _defaultDbName = 'due_and_dough_local.db';
   static const String _migrationMetaKey = 'getstorage_migrated_v1';
   static const String localUserId = 'local_owner';
@@ -174,6 +174,19 @@ class LocalDatabase {
               whereArgs: [repId],
             );
           }
+        }
+        if (oldVersion < 4) {
+          await _ensureColumn(
+            db,
+            'money_to_receive_repayments',
+            'idempotency_key',
+            'TEXT NULL',
+          );
+          await db.execute(
+            'CREATE UNIQUE INDEX IF NOT EXISTS idx_mtr_repay_idempotency '
+            'ON money_to_receive_repayments(receive_id, idempotency_key) '
+            'WHERE idempotency_key IS NOT NULL',
+          );
         }
       },
     );
@@ -372,11 +385,17 @@ class LocalDatabase {
         amount REAL NOT NULL,
         date TEXT NOT NULL,
         note TEXT NOT NULL DEFAULT '',
+        idempotency_key TEXT NULL,
         FOREIGN KEY (receive_id) REFERENCES money_to_receive(id) ON DELETE CASCADE
       )
     ''');
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_mtr_repay_parent ON money_to_receive_repayments(receive_id)',
+    );
+    await db.execute(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_mtr_repay_idempotency '
+      'ON money_to_receive_repayments(receive_id, idempotency_key) '
+      'WHERE idempotency_key IS NOT NULL',
     );
 
     await db.execute('''
@@ -630,6 +649,7 @@ class LocalDatabase {
                   'amount': rep.amount,
                   'date': rep.date.toIso8601String(),
                   'note': rep.note,
+                  'idempotency_key': rep.idempotencyKey,
                 },
                 conflictAlgorithm: ConflictAlgorithm.ignore,
               );
@@ -1646,6 +1666,7 @@ class LocalDatabase {
     final repaymentsByReceive = <String, List<ReceivedPaymentEntry>>{};
     for (final r in repaymentRows) {
       final parentId = r['receive_id']?.toString() ?? '';
+      final rawIdemKey = r['idempotency_key']?.toString();
       repaymentsByReceive
           .putIfAbsent(parentId, () => [])
           .add(
@@ -1656,6 +1677,9 @@ class LocalDatabase {
                   DateTime.tryParse(r['date']?.toString() ?? '') ??
                   DateTime.now(),
               note: r['note']?.toString() ?? '',
+              idempotencyKey: rawIdemKey != null && rawIdemKey.isNotEmpty
+                  ? rawIdemKey
+                  : null,
             ),
           );
     }
@@ -1705,6 +1729,7 @@ class LocalDatabase {
             'amount': roundCurrency(rep.amount),
             'date': rep.date.toIso8601String(),
             'note': rep.note,
+            'idempotency_key': rep.idempotencyKey,
           },
           conflictAlgorithm: ConflictAlgorithm.replace,
         );

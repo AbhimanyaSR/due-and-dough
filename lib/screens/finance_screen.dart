@@ -259,18 +259,18 @@ class FinanceScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Obx(() {
     final month = controller.selectedMonth.value;
-    final earnedIncome = controller.incomeFor(month);
-    final lentReceivedMonth = receiveController.receivedFor(month);
-    final income = controller.receivedIncomeFor(month, receiveController);
-    final spent = controller.expensesFor(month);
+    final income = controller.incomeFor(month);
+    final spent = controller.normalExpensesFor(month, borrowedController);
     final borrowedMonth = borrowedController.borrowedFor(month);
     final repaidMonth = borrowedController.repaymentsFor(month);
     final pendingBorrowed = borrowedController.pendingBorrowedAsOf(month);
+    final lentReceivedMonth = receiveController.receivedFor(month);
     final lentMonth = receiveController.givenFor(month);
     final pendingToReceive = receiveController.pendingToReceiveAsOf(month);
     final overallToReceive = receiveController.totalPendingOverall();
     final netAvailable = controller.netAvailableBalanceWithTracking(
       month,
+      walletController: walletController,
       borrowedController: borrowedController,
       receiveController: receiveController,
     );
@@ -368,9 +368,6 @@ class FinanceScreen extends StatelessWidget {
                           'Monthly Income',
                           income,
                           Colors.green.shade700,
-                          subtitle: lentReceivedMonth > 0
-                              ? 'Earned: ${formatMoney(earnedIncome)} + Repaid: ${formatMoney(lentReceivedMonth)}'
-                              : null,
                         ),
                       ),
                       Expanded(
@@ -428,8 +425,8 @@ class FinanceScreen extends StatelessWidget {
                           lentReceivedMonth,
                           Colors.indigo.shade700,
                           subtitle: lentReceivedMonth > 0
-                              ? 'Counted in monthly income'
-                              : 'Only repaid amounts count',
+                              ? 'Added to cash balance'
+                              : 'Cash inflow when repaid',
                         ),
                       ),
                     ],
@@ -606,10 +603,10 @@ class FinanceScreen extends StatelessWidget {
           }),
           const SizedBox(height: 20),
           Text(
-            'Income entries (${monthIncomes.length + monthLentRepayments.length})',
+            'Income entries (${monthIncomes.length})',
             style: Theme.of(context).textTheme.titleMedium,
           ),
-          if (monthIncomes.isEmpty && monthLentRepayments.isEmpty)
+          if (monthIncomes.isEmpty)
             const Padding(
               padding: EdgeInsets.all(12),
               child: Text(
@@ -633,33 +630,40 @@ class FinanceScreen extends StatelessWidget {
               () => controller.deleteIncome(e.id),
             );
           }),
-          ...monthLentRepayments.map(
-            (r) => Card(
-              margin: const EdgeInsets.only(top: 7),
-              child: ListTile(
-                onTap: () => Get.to(
-                  () => MoneyToReceiveDetailScreen(entryId: r.entry.id),
-                ),
-                leading: CircleAvatar(
-                  backgroundColor: Colors.green.withValues(alpha: .12),
-                  child: const Icon(Icons.south_west, color: Colors.green),
-                ),
-                title: Text('Repaid by ${r.entry.personName}'),
-                subtitle: Text(
-                  r.payment.note.isNotEmpty
-                      ? 'Lent repayment • ${formatShortDate(r.payment.date)} • ${r.payment.note}'
-                      : 'Lent repayment • ${formatShortDate(r.payment.date)}',
-                ),
-                trailing: Text(
-                  '+${formatMoney(r.payment.amount)}',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: Colors.green,
+          if (monthLentRepayments.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text(
+              'Lent repayments received (${monthLentRepayments.length})',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            ...monthLentRepayments.map(
+              (r) => Card(
+                margin: const EdgeInsets.only(top: 7),
+                child: ListTile(
+                  onTap: () => Get.to(
+                    () => MoneyToReceiveDetailScreen(entryId: r.entry.id),
+                  ),
+                  leading: CircleAvatar(
+                    backgroundColor: Colors.green.withValues(alpha: .12),
+                    child: const Icon(Icons.south_west, color: Colors.green),
+                  ),
+                  title: Text('Repaid by ${r.entry.personName}'),
+                  subtitle: Text(
+                    r.payment.note.isNotEmpty
+                        ? 'Lent repayment • ${formatShortDate(r.payment.date)} • ${r.payment.note}'
+                        : 'Lent repayment • ${formatShortDate(r.payment.date)}',
+                  ),
+                  trailing: Text(
+                    '+${formatMoney(r.payment.amount)}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: Colors.green,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
+          ],
           const SizedBox(height: 16),
           Text(
             'Expenses (${monthExpenses.length})',

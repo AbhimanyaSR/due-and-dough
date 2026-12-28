@@ -21,12 +21,14 @@ class ReceivedPaymentEntry {
   final double amount;
   final DateTime date;
   final String note;
+  final String? idempotencyKey;
 
   ReceivedPaymentEntry({
     required this.id,
     required this.amount,
     required this.date,
     this.note = '',
+    this.idempotencyKey,
   });
 
   ReceivedPaymentEntry copyWith({
@@ -34,21 +36,28 @@ class ReceivedPaymentEntry {
     double? amount,
     DateTime? date,
     String? note,
+    String? idempotencyKey,
   }) {
     return ReceivedPaymentEntry(
       id: id ?? this.id,
       amount: amount ?? this.amount,
       date: date ?? this.date,
       note: note ?? this.note,
+      idempotencyKey: idempotencyKey ?? this.idempotencyKey,
     );
   }
 
   factory ReceivedPaymentEntry.fromJson(Map<String, dynamic> json) {
+    final rawIdemKey = (json['idempotencyKey'] ?? json['idempotency_key'])
+        ?.toString();
     return ReceivedPaymentEntry(
       id: json['id']?.toString() ?? '',
       amount: roundCurrency((json['amount'] as num?)?.toDouble() ?? 0.0),
       date: DateTime.tryParse(json['date']?.toString() ?? '') ?? DateTime.now(),
       note: json['note']?.toString() ?? '',
+      idempotencyKey: rawIdemKey != null && rawIdemKey.isNotEmpty
+          ? rawIdemKey
+          : null,
     );
   }
 
@@ -57,6 +66,7 @@ class ReceivedPaymentEntry {
     'amount': roundCurrency(amount),
     'date': date.toIso8601String(),
     'note': note,
+    if (idempotencyKey != null) 'idempotencyKey': idempotencyKey,
   };
 }
 

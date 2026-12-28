@@ -24,6 +24,7 @@ class MoneyToReceiveController extends GetxController {
 
   final Completer<void> _readyCompleter = Completer<void>();
   bool _mutatedBeforeLoad = false;
+  final Set<String> _processedIdempotencyKeys = <String>{};
 
   MoneyToReceiveController({GetStorage? storage, LocalDatabase? db})
     : _storage = storage ?? GetStorage(),
@@ -270,7 +271,7 @@ class MoneyToReceiveController extends GetxController {
     entries.assignAll(updated);
     _mutatedBeforeLoad = true;
     if (_db.isOpen) {
-      _db.trackWrite(_db.upsertMoneyToReceiveEntry(entry));
+      _db.enqueueWrite(() => _db.upsertMoneyToReceiveEntry(entry));
     } else {
       _persistToStorage();
     }
@@ -326,7 +327,7 @@ class MoneyToReceiveController extends GetxController {
     entries.assignAll(updated);
     _mutatedBeforeLoad = true;
     if (_db.isOpen) {
-      _db.trackWrite(_db.upsertMoneyToReceiveEntry(updatedEntry));
+      _db.enqueueWrite(() => _db.upsertMoneyToReceiveEntry(updatedEntry));
     } else {
       _persistToStorage();
     }
@@ -337,7 +338,7 @@ class MoneyToReceiveController extends GetxController {
     entries.removeWhere((e) => e.id == id);
     _mutatedBeforeLoad = true;
     if (_db.isOpen) {
-      _db.trackWrite(_db.deleteMoneyToReceiveEntry(id));
+      _db.enqueueWrite(() => _db.deleteMoneyToReceiveEntry(id));
     } else {
       _persistToStorage();
     }
@@ -348,6 +349,7 @@ class MoneyToReceiveController extends GetxController {
     required double amount,
     required DateTime date,
     String note = '',
+    String? idempotencyKey,
   }) {
     final index = entries.indexWhere((e) => e.id == receiveId);
     if (index == -1) {
@@ -355,6 +357,16 @@ class MoneyToReceiveController extends GetxController {
     }
 
     final existing = entries[index];
+    final cleanIdemKey = idempotencyKey?.trim();
+    final scopedKey = (cleanIdemKey != null && cleanIdemKey.isNotEmpty)
+        ? '$receiveId::$cleanIdemKey'
+        : null;
+    if (scopedKey != null &&
+        (_processedIdempotencyKeys.contains(scopedKey) ||
+            existing.repayments.any((r) => r.idempotencyKey == cleanIdemKey))) {
+      return 'Duplicate payment request ignored.';
+    }
+
     final pending = existing.pendingAmount;
     if (pending <= 0.009) {
       return 'This amount is already fully received.';
@@ -380,6 +392,9 @@ class MoneyToReceiveController extends GetxController {
       amount: appliedAmount,
       date: date,
       note: note.trim(),
+      idempotencyKey: (cleanIdemKey != null && cleanIdemKey.isNotEmpty)
+          ? cleanIdemKey
+          : null,
     );
 
     final updatedRepayments = [payment, ...existing.repayments]
@@ -388,8 +403,11 @@ class MoneyToReceiveController extends GetxController {
     final updatedEntry = existing.copyWith(repayments: updatedRepayments);
     entries[index] = updatedEntry;
     _mutatedBeforeLoad = true;
+    if (scopedKey != null) {
+      _processedIdempotencyKeys.add(scopedKey);
+    }
     if (_db.isOpen) {
-      _db.trackWrite(_db.upsertMoneyToReceiveEntry(updatedEntry));
+      _db.enqueueWrite(() => _db.upsertMoneyToReceiveEntry(updatedEntry));
     } else {
       _persistToStorage();
     }
@@ -404,6 +422,18 @@ class MoneyToReceiveController extends GetxController {
     if (index == -1) return;
 
     final existing = entries[index];
+    ReceivedPaymentEntry? removed;
+    for (final r in existing.repayments) {
+      if (r.id == paymentId) {
+        removed = r;
+        break;
+      }
+    }
+    if (removed?.idempotencyKey != null) {
+      _processedIdempotencyKeys.remove(
+        '$receiveId::${removed!.idempotencyKey}',
+      );
+    }
     final updatedRepayments = existing.repayments
         .where((r) => r.id != paymentId)
         .toList();
@@ -411,7 +441,7 @@ class MoneyToReceiveController extends GetxController {
     entries[index] = updatedEntry;
     _mutatedBeforeLoad = true;
     if (_db.isOpen) {
-      _db.trackWrite(_db.upsertMoneyToReceiveEntry(updatedEntry));
+      _db.enqueueWrite(() => _db.upsertMoneyToReceiveEntry(updatedEntry));
     } else {
       _persistToStorage();
     }

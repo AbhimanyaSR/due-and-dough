@@ -163,14 +163,12 @@ class FinanceController extends GetxController {
         .fold<double>(0.0, (s, e) => s + e.amount),
   );
 
-  /// Total received income for [month] including actual repayments received from lent money.
-  /// Money given to others is never counted as income; only repaid amounts are included.
+  /// Earned income for [month]. Borrowed money and returned lent principal
+  /// are excluded (returned principal is a cash inflow, not earned income).
   double receivedIncomeFor(
     DateTime month, [
     MoneyToReceiveController? receiveController,
-  ]) => roundCurrency(
-    incomeFor(month) + (receiveController?.receivedFor(month) ?? 0.0),
-  );
+  ]) => incomeFor(month);
 
   double expensesFor(DateTime month) => roundCurrency(
     expenses
@@ -236,10 +234,15 @@ class FinanceController extends GetxController {
   /// income.
   double cashBalanceAsOf(
     DateTime asOf, {
+    double? openingBalance,
+    WalletController? walletController,
     BorrowedMoneyController? borrowedController,
     MoneyToReceiveController? receiveController,
   }) {
     final cutoff = _normalizeCutoff(asOf);
+    final resolvedWalletCtrl = walletController ?? _walletController;
+    final initialBalance =
+        openingBalance ?? (resolvedWalletCtrl?.totalOpeningBalance ?? 0.0);
     final events = <({DateTime date, int priority, double delta})>[];
 
     for (final inc in incomes) {
@@ -296,7 +299,7 @@ class FinanceController extends GetxController {
       return a.priority.compareTo(b.priority);
     });
 
-    double runningCash = 0.0;
+    double runningCash = roundCurrency(initialBalance);
     for (final event in events) {
       runningCash = roundCurrency(runningCash + event.delta);
     }
@@ -310,12 +313,16 @@ class FinanceController extends GetxController {
   /// Pending debt is tracked separately without reducing current available cash.
   double netAvailableBalanceAsOf(
     DateTime asOf, {
+    double? openingBalance,
+    WalletController? walletController,
     BorrowedMoneyController? borrowedController,
     MoneyToReceiveController? receiveController,
   }) {
     final cutoff = _normalizeCutoff(asOf);
     return cashBalanceAsOf(
       cutoff,
+      openingBalance: openingBalance,
+      walletController: walletController,
       borrowedController: borrowedController,
       receiveController: receiveController,
     );
@@ -360,31 +367,43 @@ class FinanceController extends GetxController {
 
   double cashBalanceWithBorrowed(
     DateTime month,
-    BorrowedMoneyController borrowedController,
-  ) {
+    BorrowedMoneyController borrowedController, {
+    double? openingBalance,
+    WalletController? walletController,
+  }) {
     return cashBalanceAsOf(
       _endOfMonth(month),
+      openingBalance: openingBalance,
+      walletController: walletController,
       borrowedController: borrowedController,
     );
   }
 
   double netAvailableBalanceWithBorrowed(
     DateTime month,
-    BorrowedMoneyController borrowedController,
-  ) {
+    BorrowedMoneyController borrowedController, {
+    double? openingBalance,
+    WalletController? walletController,
+  }) {
     return netAvailableBalanceAsOf(
       _endOfMonth(month),
+      openingBalance: openingBalance,
+      walletController: walletController,
       borrowedController: borrowedController,
     );
   }
 
   double cashBalanceWithTracking(
     DateTime month, {
+    double? openingBalance,
+    WalletController? walletController,
     required BorrowedMoneyController borrowedController,
     required MoneyToReceiveController receiveController,
   }) {
     return cashBalanceAsOf(
       _endOfMonth(month),
+      openingBalance: openingBalance,
+      walletController: walletController,
       borrowedController: borrowedController,
       receiveController: receiveController,
     );
@@ -392,11 +411,15 @@ class FinanceController extends GetxController {
 
   double netAvailableBalanceWithTracking(
     DateTime month, {
+    double? openingBalance,
+    WalletController? walletController,
     required BorrowedMoneyController borrowedController,
     required MoneyToReceiveController receiveController,
   }) {
     return netAvailableBalanceAsOf(
       _endOfMonth(month),
+      openingBalance: openingBalance,
+      walletController: walletController,
       borrowedController: borrowedController,
       receiveController: receiveController,
     );
