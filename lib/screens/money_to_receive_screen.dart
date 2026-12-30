@@ -62,7 +62,7 @@ class _MoneyToReceiveScreenState extends State<MoneyToReceiveScreen> {
 
       return Scaffold(
         appBar: AppBar(
-          title: const Text('Money to Receive'),
+          title: const Text('Receive'),
           actions: [
             IconButton(
               tooltip: 'Previous month',

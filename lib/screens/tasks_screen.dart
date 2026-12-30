@@ -86,6 +86,13 @@ class _TasksScreenState extends State<TasksScreen> {
     return formatted;
   }
 
+  String _formatReminderLabel(DateTime dt) {
+    final hour = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final minute = dt.minute.toString().padLeft(2, '0');
+    final period = dt.hour >= 12 ? 'PM' : 'AM';
+    return '${dt.day}/${dt.month} • $hour:$minute $period';
+  }
+
   Color _priorityColor(TodoPriority priority) {
     switch (priority) {
       case TodoPriority.high:
@@ -798,6 +805,17 @@ class _TasksScreenState extends State<TasksScreen> {
                                 textColor: _primaryPurple,
                                 bgColor: _softPurple,
                               ),
+                              if (todo.reminderAt != null)
+                                _metaChip(
+                                  icon: Icons.notifications_active_outlined,
+                                  label: _formatReminderLabel(todo.reminderAt!),
+                                  textColor: todo.done
+                                      ? Colors.grey.shade600
+                                      : const Color(0xFFB45309),
+                                  bgColor: todo.done
+                                      ? const Color(0xFFF3F2F7)
+                                      : const Color(0xFFFEF3C7),
+                                ),
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 8,

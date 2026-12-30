@@ -569,7 +569,7 @@ void main() {
         // 3. ReportsScreen
         Get.offAll(() => ReportsScreen());
         await tester.pumpAndSettle();
-        expect(find.text('Financial Reports'), findsOneWidget);
+        expect(find.text('Reports'), findsOneWidget);
         expect(find.text('Expense Breakdown by Category'), findsOneWidget);
         expect(find.text('Food'), findsOneWidget);
         expect(find.text('6-Month Cashflow Trend'), findsOneWidget);

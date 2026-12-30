@@ -35,17 +35,11 @@ class _BorrowedMoneyScreenState extends State<BorrowedMoneyScreen> {
 
     return Obx(() {
       final month = financeController.selectedMonth.value;
-      final monthAll = controller.entriesForMonth(month);
-      final filtered = controller.entriesForMonth(
+      final allGroups = controller.groupedEntriesForMonthView(month);
+      final filteredGroups = controller.groupedEntriesForMonthView(
         month,
         statusFilter: _statusFilter,
       );
-      final priorUnpaid = _statusFilter == BorrowStatus.fullyPaid
-          ? const <BorrowedMoneyEntry>[]
-          : controller.outstandingPriorEntries(month).where((e) {
-              if (_statusFilter == null) return true;
-              return e.status == _statusFilter;
-            }).toList();
 
       final monthBorrowed = controller.borrowedFor(month);
       final monthRepaid = controller.repaymentsFor(month);
@@ -161,14 +155,14 @@ class _BorrowedMoneyScreenState extends State<BorrowedMoneyScreen> {
               child: Row(
                 children: [
                   _filterChip(
-                    label: 'All (${monthAll.length})',
+                    label: 'All (${allGroups.length})',
                     selected: _statusFilter == null,
                     onSelected: () => setState(() => _statusFilter = null),
                   ),
                   const SizedBox(width: 8),
                   ...BorrowStatus.values.map((status) {
-                    final count = monthAll
-                        .where((e) => e.status == status)
+                    final count = allGroups
+                        .where((g) => g.status == status)
                         .length;
                     return Padding(
                       padding: const EdgeInsets.only(right: 8),
@@ -188,37 +182,27 @@ class _BorrowedMoneyScreenState extends State<BorrowedMoneyScreen> {
             ),
             const SizedBox(height: 14),
             Text(
-              'Records for ${formatMonthName(month)} (${filtered.length})',
+              'Lenders for ${formatMonthName(month)} (${filteredGroups.length})',
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
-            if (filtered.isEmpty)
+            if (filteredGroups.isEmpty)
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
                   child: Text(
-                    monthAll.isEmpty
+                    allGroups.isEmpty
                         ? 'No borrowed money recorded for ${formatMonthName(month)}. Tap "Borrow Money" to add one.'
-                        : 'No records match the selected status filter.',
+                        : 'No lenders match the selected status filter.',
                     style: const TextStyle(color: Colors.grey),
                   ),
                 ),
               )
             else
-              ...filtered.map(
-                (entry) => _borrowedCard(context, controller, entry),
+              ...filteredGroups.map(
+                (group) =>
+                    _borrowedGroupCard(context, controller, group, month),
               ),
-            if (priorUnpaid.isNotEmpty) ...[
-              const SizedBox(height: 20),
-              Text(
-                'Outstanding from Previous Months (${priorUnpaid.length})',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 8),
-              ...priorUnpaid.map(
-                (entry) => _borrowedCard(context, controller, entry),
-              ),
-            ],
           ],
         ),
       );
@@ -255,19 +239,22 @@ class _BorrowedMoneyScreenState extends State<BorrowedMoneyScreen> {
     onSelected: (_) => onSelected(),
   );
 
-  Widget _borrowedCard(
+  Widget _borrowedGroupCard(
     BuildContext context,
     BorrowedMoneyController controller,
-    BorrowedMoneyEntry entry,
+    BorrowedPersonGroup group,
+    DateTime month,
   ) {
-    final statusColor = borrowStatusColor(entry.status);
-    final overdue = entry.isOverdue();
+    final statusColor = borrowStatusColor(group.status);
+    final overdue = group.isOverdue();
+    final history = group.transactionHistory;
 
     return Card(
-      margin: const EdgeInsets.only(bottom: 10),
+      margin: const EdgeInsets.only(bottom: 12),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
-        onTap: () => Get.to(() => BorrowedMoneyDetailScreen(entryId: entry.id)),
+        onTap: () =>
+            Get.to(() => BorrowedPersonDetailScreen(personKey: group.groupKey)),
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(
@@ -286,7 +273,7 @@ class _BorrowedMoneyScreenState extends State<BorrowedMoneyScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          entry.personName,
+                          group.personName,
                           style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w600,
@@ -294,9 +281,7 @@ class _BorrowedMoneyScreenState extends State<BorrowedMoneyScreen> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          entry.dueDate != null
-                              ? 'Borrowed ${formatShortDate(entry.borrowedDate)} • Due ${formatShortDate(entry.dueDate!)}'
-                              : 'Borrowed ${formatShortDate(entry.borrowedDate)}',
+                          '${group.borrowingCount} ${group.borrowingCount == 1 ? 'borrowing' : 'borrowings'} • Latest ${formatShortDate(group.latestBorrowedDate)}',
                           style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(
                                 color: overdue
@@ -321,7 +306,7 @@ class _BorrowedMoneyScreenState extends State<BorrowedMoneyScreen> {
                           borderRadius: BorderRadius.circular(16),
                         ),
                         child: Text(
-                          entry.status.label,
+                          group.status.label,
                           style: TextStyle(
                             color: statusColor,
                             fontSize: 11,
@@ -344,20 +329,11 @@ class _BorrowedMoneyScreenState extends State<BorrowedMoneyScreen> {
                   ),
                 ],
               ),
-              if (entry.description.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  entry.description,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
-                ),
-              ],
               const SizedBox(height: 10),
               ClipRRect(
                 borderRadius: BorderRadius.circular(6),
                 child: LinearProgressIndicator(
-                  value: entry.progress,
+                  value: group.progress,
                   minHeight: 6,
                   color: statusColor,
                 ),
@@ -366,55 +342,173 @@ class _BorrowedMoneyScreenState extends State<BorrowedMoneyScreen> {
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      'Borrowed: ${formatMoney(entry.amount)}',
-                      style: const TextStyle(fontSize: 12),
+                    child: _groupMetric(
+                      'Total Borrowed',
+                      formatMoney(group.totalBorrowed),
+                      Colors.deepPurple,
                     ),
                   ),
                   Expanded(
-                    child: Text(
-                      'Repaid: ${formatMoney(entry.totalRepaid)}',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.green.shade700,
-                      ),
+                    child: _groupMetric(
+                      'Total Repaid',
+                      formatMoney(group.totalRepaid),
+                      Colors.green.shade700,
                     ),
                   ),
                   Expanded(
-                    child: Text(
-                      'Left: ${formatMoney(entry.remainingAmount)}',
-                      textAlign: TextAlign.end,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: entry.remainingAmount <= 0
-                            ? Colors.green.shade700
-                            : Colors.orange.shade800,
-                      ),
+                    child: _groupMetric(
+                      'Remaining Debt',
+                      formatMoney(group.remainingDebt),
+                      group.remainingDebt <= 0.009
+                          ? Colors.green.shade700
+                          : Colors.orange.shade800,
+                      alignEnd: true,
                     ),
                   ),
                 ],
               ),
-              if (entry.remainingAmount > 0) ...[
-                const SizedBox(height: 10),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.38),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Text(
+                      'Transaction History (${history.length})',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.grey.shade800,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    ...history.map((item) => _historyRow(context, item)),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton.icon(
+                    onPressed: () => showBorrowedMoneyFormSheet(
+                      context,
+                      controller: controller,
+                      defaultMonth: month,
+                      initialPersonName: group.personName,
+                    ),
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('Borrow More'),
+                  ),
+                  if (group.remainingDebt > 0.009) ...[
+                    const SizedBox(width: 4),
                     TextButton.icon(
-                      onPressed: () => showRepaymentFormSheet(
+                      onPressed: () => showGroupRepaymentFormSheet(
                         context,
                         controller: controller,
-                        entry: entry,
+                        group: group,
                       ),
                       icon: const Icon(Icons.payments_outlined, size: 18),
                       label: const Text('Repay'),
                     ),
                   ],
-                ),
-              ],
+                ],
+              ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _groupMetric(
+    String label,
+    String value,
+    Color color, {
+    bool alignEnd = false,
+  }) => Column(
+    crossAxisAlignment: alignEnd
+        ? CrossAxisAlignment.end
+        : CrossAxisAlignment.start,
+    children: [
+      Text(label, style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+      const SizedBox(height: 2),
+      FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: alignEnd ? Alignment.centerRight : Alignment.centerLeft,
+        child: Text(
+          value,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: color,
+          ),
+        ),
+      ),
+    ],
+  );
+
+  Widget _historyRow(BuildContext context, BorrowedGroupHistoryItem item) {
+    final isBorrow = item.type == BorrowedHistoryType.borrowed;
+    final color = isBorrow ? Colors.deepPurple : Colors.green.shade700;
+    final subtitleParts = <String>[
+      if (isBorrow && item.dueDate != null)
+        'Due ${formatShortDate(item.dueDate!)}',
+      if (!isBorrow && item.walletName != null && item.walletName!.isNotEmpty)
+        item.walletName!,
+      if (item.note.isNotEmpty) item.note,
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            isBorrow ? Icons.south_west : Icons.check_circle_outline,
+            size: 14,
+            color: color,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${isBorrow ? 'Borrowed' : 'Repaid'} • ${formatShortDate(item.date)}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.grey.shade900,
+                  ),
+                ),
+                if (subtitleParts.isNotEmpty)
+                  Text(
+                    subtitleParts.join(' • '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            '${isBorrow ? '+' : '-'}${formatMoney(item.amount)}',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
+        ],
       ),
     );
   }

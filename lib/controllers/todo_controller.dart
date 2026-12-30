@@ -2,23 +2,43 @@ import 'dart:async';
 
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
+import 'package:todo_app/controllers/reminder_controller.dart';
+import 'package:todo_app/models/reminder_model.dart';
 import 'package:todo_app/models/todo_model.dart';
 import 'package:todo_app/services/local_database.dart';
+import 'package:todo_app/services/reminder_notification_service.dart';
 
 class TodoController extends GetxController {
   final GetStorage _storage;
   final LocalDatabase _db;
+  final ReminderController? _reminderControllerOverride;
+  final ReminderNotificationService? _notificationServiceOverride;
   var todos = <Todo>[].obs;
   int _idSequence = 0;
 
   final Completer<void> _readyCompleter = Completer<void>();
   bool _mutatedBeforeLoad = false;
 
-  TodoController({GetStorage? storage, LocalDatabase? db})
-    : _storage = storage ?? GetStorage(),
-      _db = db ?? LocalDatabase.instance;
+  TodoController({
+    GetStorage? storage,
+    LocalDatabase? db,
+    ReminderController? reminderController,
+    ReminderNotificationService? notificationService,
+  }) : _storage = storage ?? GetStorage(),
+       _db = db ?? LocalDatabase.instance,
+       _reminderControllerOverride = reminderController,
+       _notificationServiceOverride = notificationService;
 
   Future<void> get ready => _readyCompleter.future;
+
+  ReminderController? get _reminderController =>
+      _reminderControllerOverride ??
+      (Get.isRegistered<ReminderController>()
+          ? Get.find<ReminderController>()
+          : null);
+
+  ReminderNotificationService get _notifications =>
+      _notificationServiceOverride ?? ReminderNotificationService.instance;
 
   String nextId() =>
       '${DateTime.now().microsecondsSinceEpoch}_${_idSequence++}';
@@ -130,40 +150,171 @@ class TodoController extends GetxController {
     return todos.indexOf(todo);
   }
 
+  Future<void> _syncReminderForTodo(Todo todo) async {
+    final rc = _reminderController;
+    if (todo.reminderAt == null) {
+      if (rc != null || _notificationServiceOverride != null) {
+        await _deleteReminderForTodo(todo);
+      }
+      return;
+    }
+
+    if (rc != null) {
+      await rc.upsertTaskReminder(
+        todoId: todo.id,
+        title: todo.text,
+        remindAt: todo.reminderAt!,
+        notes: todo.notes,
+        isDone: todo.done,
+      );
+      return;
+    }
+
+    final reminderId = ReminderController.taskReminderId(todo.id);
+    if (todo.done) {
+      await _notifications.cancelReminder(reminderId);
+      return;
+    }
+    await _notifications.scheduleReminder(
+      LocalReminder(
+        id: reminderId,
+        title: todo.text,
+        notes: todo.notes,
+        remindAt: todo.reminderAt!,
+        relatedType: ReminderRelatedType.task,
+        relatedId: todo.id,
+        isDone: todo.done,
+      ),
+    );
+  }
+
+  Future<void> _setReminderDoneForTodo(Todo todo) async {
+    final rc = _reminderController;
+    final hasReminder =
+        todo.reminderAt != null || (rc?.findByTaskId(todo.id) != null);
+    if (!hasReminder && _notificationServiceOverride == null) return;
+
+    if (rc != null) {
+      await rc.setTaskReminderDone(todo.id, todo.done);
+      return;
+    }
+    final reminderId = ReminderController.taskReminderId(todo.id);
+    if (todo.done) {
+      await _notifications.cancelReminder(reminderId);
+    } else if (todo.reminderAt != null) {
+      await _notifications.scheduleReminder(
+        LocalReminder(
+          id: reminderId,
+          title: todo.text,
+          notes: todo.notes,
+          remindAt: todo.reminderAt!,
+          relatedType: ReminderRelatedType.task,
+          relatedId: todo.id,
+          isDone: false,
+        ),
+      );
+    }
+  }
+
+  Future<void> _deleteReminderForTodo(Todo todo) async {
+    final rc = _reminderController;
+    final hasReminder =
+        todo.reminderAt != null || (rc?.findByTaskId(todo.id) != null);
+    if (!hasReminder && _notificationServiceOverride == null) return;
+
+    if (rc != null) {
+      await rc.deleteTaskReminder(todo.id);
+      return;
+    }
+    await _notifications.cancelReminder(
+      ReminderController.taskReminderId(todo.id),
+    );
+  }
+
+  void clearReminderMetadata(String todoId) {
+    final idx = todos.indexWhere((t) => t.id == todoId);
+    if (idx == -1 || todos[idx].reminderAt == null) return;
+    todos[idx] = todos[idx].copyWith(clearReminderAt: true);
+    _persistTodos();
+  }
+
   void addTodo({
     required String text,
     DateTime? dueDate,
+    DateTime? reminderAt,
     TodoPriority priority = TodoPriority.medium,
     String category = 'Personal',
     String notes = '',
   }) {
-    todos.add(
-      Todo(
-        id: nextId(),
-        text: text.trim(),
-        dueDate: dueDate,
-        priority: priority,
-        category: category,
-        notes: notes.trim(),
-      ),
+    final todo = Todo(
+      id: nextId(),
+      text: text.trim(),
+      dueDate: dueDate,
+      reminderAt: reminderAt,
+      priority: priority,
+      category: category,
+      notes: notes.trim(),
     );
+    todos.add(todo);
     _persistTodos();
+    if (reminderAt != null) {
+      unawaited(_syncReminderForTodo(todo));
+    }
+  }
+
+  Future<void> addTodoAndSync({
+    required String text,
+    DateTime? dueDate,
+    DateTime? reminderAt,
+    TodoPriority priority = TodoPriority.medium,
+    String category = 'Personal',
+    String notes = '',
+  }) async {
+    final todo = Todo(
+      id: nextId(),
+      text: text.trim(),
+      dueDate: dueDate,
+      reminderAt: reminderAt,
+      priority: priority,
+      category: category,
+      notes: notes.trim(),
+    );
+    todos.add(todo);
+    _persistTodos();
+    await _syncReminderForTodo(todo);
   }
 
   void updateTodoAt(int index, Todo updated) {
     if (index < 0 || index >= todos.length) return;
-    todos[index] = updated.id.isEmpty
+    final previous = todos[index];
+    final nextTodo = updated.id.isEmpty
         ? updated.copyWith(id: nextId())
         : updated;
+    todos[index] = nextTodo;
     _persistTodos();
+    if (previous.reminderAt != null || nextTodo.reminderAt != null) {
+      unawaited(_syncReminderForTodo(nextTodo));
+    }
+  }
+
+  Future<void> updateTodoAndSync(int index, Todo updated) async {
+    if (index < 0 || index >= todos.length) return;
+    final nextTodo = updated.id.isEmpty
+        ? updated.copyWith(id: nextId())
+        : updated;
+    todos[index] = nextTodo;
+    _persistTodos();
+    await _syncReminderForTodo(nextTodo);
   }
 
   void toggleTodo(Todo todo) {
     final idx = indexOfTodo(todo);
     if (idx == -1) return;
     final current = todos[idx];
-    todos[idx] = current.copyWith(done: !current.done);
+    final updated = current.copyWith(done: !current.done);
+    todos[idx] = updated;
     _persistTodos();
+    unawaited(_setReminderDoneForTodo(updated));
   }
 
   Todo? removeTodo(Todo todo) {
@@ -171,6 +322,7 @@ class TodoController extends GetxController {
     if (idx == -1) return null;
     final removed = todos.removeAt(idx);
     _persistTodos();
+    unawaited(_deleteReminderForTodo(removed));
     return removed;
   }
 
@@ -178,10 +330,17 @@ class TodoController extends GetxController {
     final safeIndex = index.clamp(0, todos.length);
     todos.insert(safeIndex, todo);
     _persistTodos();
+    if (todo.reminderAt != null) {
+      unawaited(_syncReminderForTodo(todo));
+    }
   }
 
   void clearCompleted() {
+    final completed = todos.where((t) => t.done).toList();
     todos.removeWhere((t) => t.done);
     _persistTodos();
+    for (final todo in completed) {
+      unawaited(_deleteReminderForTodo(todo));
+    }
   }
 }

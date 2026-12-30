@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:todo_app/controllers/reminder_controller.dart';
 import 'package:todo_app/controllers/todo_controller.dart';
 import 'package:todo_app/models/todo_model.dart';
 
 class TodoScreen extends StatefulWidget {
   final int? index;
+  final DateTime Function()? nowProvider;
 
-  const TodoScreen({super.key, this.index});
+  const TodoScreen({super.key, this.index, this.nowProvider});
 
   @override
   State<TodoScreen> createState() => _TodoScreenState();
@@ -23,6 +25,11 @@ class _TodoScreenState extends State<TodoScreen> {
   DateTime? _dueDate;
   TodoPriority _priority = TodoPriority.medium;
   String _category = 'Personal';
+  bool _setReminder = false;
+  DateTime? _reminderDate;
+  TimeOfDay? _reminderTime;
+  String? _reminderError;
+  bool _isSaving = false;
 
   @override
   void initState() {
@@ -42,6 +49,26 @@ class _TodoScreenState extends State<TodoScreen> {
     _dueDate = existing?.dueDate;
     _priority = existing?.priority ?? TodoPriority.medium;
     _category = existing?.category ?? 'Personal';
+
+    DateTime? existingReminderAt = existing?.reminderAt;
+    if (existing != null && Get.isRegistered<ReminderController>()) {
+      final linked = Get.find<ReminderController>().findByTaskId(existing.id);
+      if (linked != null) {
+        existingReminderAt = linked.remindAt;
+      }
+    }
+    if (existingReminderAt != null) {
+      _setReminder = true;
+      _reminderDate = DateTime(
+        existingReminderAt.year,
+        existingReminderAt.month,
+        existingReminderAt.day,
+      );
+      _reminderTime = TimeOfDay(
+        hour: existingReminderAt.hour,
+        minute: existingReminderAt.minute,
+      );
+    }
   }
 
   @override
@@ -53,37 +80,141 @@ class _TodoScreenState extends State<TodoScreen> {
 
   String _formatDate(DateTime d) => '${d.day}/${d.month}/${d.year}';
 
-  void _save() {
+  DateTime _now() => (widget.nowProvider ?? DateTime.now)();
+
+  DateTime _defaultReminderDateTime() {
+    final now = _now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (_dueDate != null) {
+      final dueOnly = DateTime(_dueDate!.year, _dueDate!.month, _dueDate!.day);
+      if (dueOnly.isAfter(today)) {
+        return DateTime(dueOnly.year, dueOnly.month, dueOnly.day, 9, 0);
+      }
+    }
+    final plusOneHour = now.add(const Duration(hours: 1));
+    return DateTime(
+      plusOneHour.year,
+      plusOneHour.month,
+      plusOneHour.day,
+      plusOneHour.hour,
+      plusOneHour.minute,
+    );
+  }
+
+  void _toggleReminder(bool enabled) {
+    setState(() {
+      _setReminder = enabled;
+      _reminderError = null;
+      if (enabled && (_reminderDate == null || _reminderTime == null)) {
+        final def = _defaultReminderDateTime();
+        _reminderDate ??= DateTime(def.year, def.month, def.day);
+        _reminderTime ??= TimeOfDay(hour: def.hour, minute: def.minute);
+      }
+    });
+  }
+
+  Future<void> _pickReminderDate() async {
+    final now = _now();
+    final today = DateTime(now.year, now.month, now.day);
+    final initial = _reminderDate ?? _defaultReminderDateTime();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial.isBefore(today) ? today : initial,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _reminderDate = DateTime(picked.year, picked.month, picked.day);
+        _reminderError = null;
+      });
+    }
+  }
+
+  Future<void> _pickReminderTime() async {
+    final initial =
+        _reminderTime ?? TimeOfDay.fromDateTime(_defaultReminderDateTime());
+    final picked = await showTimePicker(context: context, initialTime: initial);
+    if (picked != null && mounted) {
+      setState(() {
+        _reminderTime = picked;
+        _reminderError = null;
+      });
+    }
+  }
+
+  Future<void> _save() async {
+    if (_isSaving) return;
     final text = _textCtrl.text.trim();
     if (text.isEmpty) {
       Get.snackbar('Error', 'Todo cannot be empty');
       return;
     }
 
-    if (_isEditing) {
-      final existing = _todoController.todos[widget.index!];
-      _todoController.updateTodoAt(
-        widget.index!,
-        existing.copyWith(
+    DateTime? reminderAt;
+    if (_setReminder) {
+      if (_reminderDate == null || _reminderTime == null) {
+        setState(() {
+          _reminderError = 'Select both reminder date and time.';
+        });
+        return;
+      }
+      final candidate = DateTime(
+        _reminderDate!.year,
+        _reminderDate!.month,
+        _reminderDate!.day,
+        _reminderTime!.hour,
+        _reminderTime!.minute,
+      );
+      if (!candidate.isAfter(_now())) {
+        setState(() {
+          _reminderError = 'Reminder date and time must be in the future.';
+        });
+        return;
+      }
+      reminderAt = candidate;
+    }
+
+    setState(() {
+      _isSaving = true;
+      _reminderError = null;
+    });
+
+    try {
+      if (_isEditing) {
+        final existing = _todoController.todos[widget.index!];
+        await _todoController.updateTodoAndSync(
+          widget.index!,
+          existing.copyWith(
+            text: text,
+            notes: _notesCtrl.text.trim(),
+            dueDate: _dueDate,
+            clearDueDate: _dueDate == null,
+            reminderAt: reminderAt,
+            clearReminderAt: !_setReminder,
+            priority: _priority,
+            category: _category,
+          ),
+        );
+      } else {
+        await _todoController.addTodoAndSync(
           text: text,
           notes: _notesCtrl.text.trim(),
           dueDate: _dueDate,
-          clearDueDate: _dueDate == null,
+          reminderAt: reminderAt,
           priority: _priority,
           category: _category,
-        ),
-      );
-    } else {
-      _todoController.addTodo(
-        text: text,
-        notes: _notesCtrl.text.trim(),
-        dueDate: _dueDate,
-        priority: _priority,
-        category: _category,
-      );
-    }
+        );
+      }
 
-    Get.back();
+      if (mounted) {
+        Get.back();
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
+    }
   }
 
   @override
@@ -256,12 +387,100 @@ class _TodoScreenState extends State<TodoScreen> {
                       ],
                     ),
                   ),
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SwitchListTile.adaptive(
+                          contentPadding: EdgeInsets.zero,
+                          secondary: const Icon(
+                            Icons.notifications_active_outlined,
+                            color: _primaryPurple,
+                          ),
+                          title: const Text(
+                            'Set Reminder',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 15,
+                            ),
+                          ),
+                          subtitle: const Text(
+                            'Schedule an offline local notification',
+                            style: TextStyle(fontSize: 12.5),
+                          ),
+                          value: _setReminder,
+                          activeThumbColor: _primaryPurple,
+                          onChanged: _isSaving ? null : _toggleReminder,
+                        ),
+                        if (_setReminder) ...[
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  key: const ValueKey(
+                                    'task_reminder_date_button',
+                                  ),
+                                  onPressed: _isSaving
+                                      ? null
+                                      : _pickReminderDate,
+                                  icon: const Icon(
+                                    Icons.calendar_today,
+                                    size: 17,
+                                  ),
+                                  label: Text(
+                                    _reminderDate == null
+                                        ? 'Reminder Date'
+                                        : _formatDate(_reminderDate!),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  key: const ValueKey(
+                                    'task_reminder_time_button',
+                                  ),
+                                  onPressed: _isSaving
+                                      ? null
+                                      : _pickReminderTime,
+                                  icon: const Icon(Icons.access_time, size: 17),
+                                  label: Text(
+                                    _reminderTime == null
+                                        ? 'Reminder Time'
+                                        : _reminderTime!.format(context),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_reminderError != null) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              _reminderError!,
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: 22),
                   Row(
                     children: [
                       Expanded(
                         child: OutlinedButton(
-                          onPressed: () => Get.back(),
+                          onPressed: _isSaving ? null : () => Get.back(),
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 14),
                           ),
@@ -271,7 +490,7 @@ class _TodoScreenState extends State<TodoScreen> {
                       const SizedBox(width: 12),
                       Expanded(
                         child: FilledButton(
-                          onPressed: _save,
+                          onPressed: _isSaving ? null : _save,
                           style: FilledButton.styleFrom(
                             backgroundColor: _primaryPurple,
                             padding: const EdgeInsets.symmetric(vertical: 14),

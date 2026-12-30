@@ -133,6 +133,86 @@ class BorrowedMoneyController extends GetxController {
     }).toList()..sort((a, b) => b.borrowedDate.compareTo(a.borrowedDate));
   }
 
+  /// Groups [source] borrowing records by normalized lender name for display
+  /// and calculation without altering or merging database records.
+  List<BorrowedPersonGroup> groupEntriesByPerson(
+    Iterable<BorrowedMoneyEntry> source, {
+    BorrowStatus? statusFilter,
+  }) {
+    final groupedMap = <String, List<BorrowedMoneyEntry>>{};
+    for (final entry in source) {
+      final key = normalizePersonGroupKey(entry.personName);
+      groupedMap.putIfAbsent(key, () => []).add(entry);
+    }
+
+    final groups = <BorrowedPersonGroup>[];
+    for (final mapEntry in groupedMap.entries) {
+      final sortedEntries = [...mapEntry.value]
+        ..sort((a, b) => b.borrowedDate.compareTo(a.borrowedDate));
+      final group = BorrowedPersonGroup(
+        groupKey: mapEntry.key,
+        personName: sortedEntries.first.personName,
+        entries: List<BorrowedMoneyEntry>.unmodifiable(sortedEntries),
+      );
+      if (statusFilter != null && group.status != statusFilter) continue;
+      groups.add(group);
+    }
+
+    groups.sort((a, b) => b.latestBorrowedDate.compareTo(a.latestBorrowedDate));
+    return groups;
+  }
+
+  /// Groups all borrowing records across all months by lender name.
+  List<BorrowedPersonGroup> groupedEntries({BorrowStatus? statusFilter}) =>
+      groupEntriesByPerson(entries, statusFilter: statusFilter);
+
+  /// Groups all borrowing records for [month] along with any outstanding
+  /// unpaid loans from earlier months by lender name into one card per person.
+  List<BorrowedPersonGroup> groupedEntriesForMonthView(
+    DateTime month, {
+    BorrowStatus? statusFilter,
+  }) {
+    final seenIds = <String>{};
+    final combined = <BorrowedMoneyEntry>[];
+    for (final entry in entriesForMonth(month)) {
+      if (seenIds.add(entry.id)) {
+        combined.add(entry);
+      }
+    }
+    for (final entry in outstandingPriorEntries(month)) {
+      if (seenIds.add(entry.id)) {
+        combined.add(entry);
+      }
+    }
+    return groupEntriesByPerson(combined, statusFilter: statusFilter);
+  }
+
+  /// Finds the person group across all stored borrowing records for [groupKey].
+  BorrowedPersonGroup? findGroupByKey(String groupKey) {
+    final normalized = normalizePersonGroupKey(groupKey);
+    final matching = entries
+        .where((e) => normalizePersonGroupKey(e.personName) == normalized)
+        .toList();
+    if (matching.isEmpty) return null;
+    final groups = groupEntriesByPerson(matching);
+    return groups.isEmpty ? null : groups.first;
+  }
+
+  /// Distinct lender display names, ordered by most recent borrowing.
+  List<String> distinctPersonNames() {
+    final seen = <String>{};
+    final names = <String>[];
+    final sorted = [...entries]
+      ..sort((a, b) => b.borrowedDate.compareTo(a.borrowedDate));
+    for (final entry in sorted) {
+      final key = normalizePersonGroupKey(entry.personName);
+      if (key.isNotEmpty && seen.add(key)) {
+        names.add(entry.personName);
+      }
+    }
+    return names;
+  }
+
   /// Distinct months that have borrowed records, sorted newest first.
   List<DateTime> availableMonths() {
     final keys = <String>{};
@@ -378,11 +458,72 @@ class BorrowedMoneyController extends GetxController {
     return null;
   }
 
-  void deleteBorrowed(String id) {
-    entries.removeWhere((e) => e.id == id);
+  void deleteBorrowed(
+    String id, {
+    FinanceController? financeController,
+    WalletController? walletController,
+  }) {
+    final index = entries.indexWhere((e) => e.id == id);
+    if (index == -1) return;
+
+    final existing = entries[index];
+    final fc = _resolveFinanceController(financeController);
+    final wc = _resolveWalletController(walletController);
+
+    final entriesSnapshot = List<BorrowedMoneyEntry>.from(entries);
+    final expensesSnapshot = fc != null
+        ? List<ExpenseEntry>.from(fc.expenses)
+        : null;
+    final walletsSnapshot = wc != null
+        ? List<WalletAccount>.from(wc.wallets)
+        : null;
+    final removedIdemKeys = <String>[];
+
+    entries.removeAt(index);
     _mutatedBeforeLoad = true;
+
+    final refundByWallet = <String, double>{};
+    for (final rep in existing.repayments) {
+      if (rep.idempotencyKey != null && rep.idempotencyKey!.isNotEmpty) {
+        final scoped = '$id::${rep.idempotencyKey}';
+        if (_processedIdempotencyKeys.remove(scoped)) {
+          removedIdemKeys.add(scoped);
+        }
+      }
+      if (rep.expenseId != null && rep.expenseId!.isNotEmpty) {
+        fc?.removeExpenseInMemory(rep.expenseId!, persist: !_db.isOpen);
+      }
+      if (rep.walletId != null && rep.walletId!.isNotEmpty && rep.amount > 0) {
+        refundByWallet[rep.walletId!] = roundCurrency(
+          (refundByWallet[rep.walletId!] ?? 0.0) + rep.amount,
+        );
+      }
+    }
+
+    for (final refund in refundByWallet.entries) {
+      wc?.applyWalletDeltaInMemory(
+        refund.key,
+        refund.value,
+        persist: !_db.isOpen,
+      );
+    }
+
     if (_db.isOpen) {
-      _db.enqueueWrite(() => _db.deleteBorrowedEntry(id));
+      _db.enqueueWrite(() async {
+        try {
+          await _db.deleteBorrowedEntryAtomic(id);
+        } catch (_) {
+          entries.assignAll(entriesSnapshot);
+          _processedIdempotencyKeys.addAll(removedIdemKeys);
+          if (fc != null && expensesSnapshot != null) {
+            fc.restoreExpensesSnapshot(expensesSnapshot);
+          }
+          if (wc != null && walletsSnapshot != null) {
+            wc.restoreWalletsSnapshot(walletsSnapshot);
+          }
+          rethrow;
+        }
+      });
     } else {
       _persistToStorage();
     }
@@ -695,6 +836,246 @@ class BorrowedMoneyController extends GetxController {
       }
     } finally {
       _inFlightBorrowIds.remove(borrowId);
+    }
+  }
+
+  /// Atomically records a repayment against a person's grouped loans.
+  ///
+  /// When [targetBorrowId] is specified, applies the repayment to that loan.
+  /// Otherwise, allocates [amount] across the person's unpaid loans in
+  /// oldest-first order without merging or overwriting underlying SQLite rows.
+  Future<String?> recordGroupRepayment({
+    required String personKey,
+    required double amount,
+    required DateTime date,
+    String note = '',
+    String? walletId,
+    String? targetBorrowId,
+    WalletController? walletController,
+    FinanceController? financeController,
+    String? idempotencyKey,
+    Future<void> Function()? beforeCommit,
+  }) async {
+    final cleanTarget = targetBorrowId?.trim();
+    if (cleanTarget != null && cleanTarget.isNotEmpty) {
+      return recordRepayment(
+        borrowId: cleanTarget,
+        amount: amount,
+        date: date,
+        note: note,
+        walletId: walletId,
+        walletController: walletController,
+        financeController: financeController,
+        idempotencyKey: idempotencyKey,
+        beforeCommit: beforeCommit,
+      );
+    }
+
+    final fc = _resolveFinanceController(financeController);
+    final wc = _resolveWalletController(walletController);
+
+    await ready;
+    if (fc != null) await fc.ready;
+    if (wc != null) await wc.ready;
+    if (_db.isOpen) {
+      await _db.flush();
+    }
+
+    final group = findGroupByKey(personKey);
+    if (group == null) {
+      return 'Borrowed record not found.';
+    }
+
+    final unpaidAll = group.unpaidEntriesOldestFirst;
+    if (unpaidAll.isEmpty || group.remainingDebt <= 0.009) {
+      return 'This borrowed amount is already fully paid.';
+    }
+
+    final cleanAmount = roundCurrency(amount);
+    if (cleanAmount <= 0) {
+      return 'Repayment amount must be greater than zero.';
+    }
+    if (cleanAmount > group.remainingDebt + 0.009) {
+      return 'Repayment cannot exceed pending balance (₹${group.remainingDebt.toStringAsFixed(2)}).';
+    }
+
+    final dateOnly = _dateOnly(date);
+    final eligibleLoans = unpaidAll
+        .where((e) => !_dateOnly(e.borrowedDate).isAfter(dateOnly))
+        .toList();
+    final eligibleTotal = roundCurrency(
+      eligibleLoans.fold<double>(0.0, (sum, e) => sum + e.remainingAmount),
+    );
+    if (eligibleLoans.isEmpty) {
+      return 'Repayment date cannot be earlier than the borrowed date.';
+    }
+    if (cleanAmount > eligibleTotal + 0.009) {
+      return 'Repayment exceeds balance borrowed on or before this date (₹${eligibleTotal.toStringAsFixed(2)}).';
+    }
+
+    final cleanWalletId = (walletId != null && walletId.trim().isNotEmpty)
+        ? walletId.trim()
+        : null;
+    String? resolvedWalletName;
+    if (cleanWalletId != null) {
+      final wallet = wc?.findById(cleanWalletId);
+      if (wc != null && wallet == null) {
+        return 'Selected wallet/account not found.';
+      }
+      resolvedWalletName = wallet?.name;
+    }
+
+    // Clamp tiny rounding difference when paying the exact group remaining balance.
+    double remainingToAllocate =
+        (cleanAmount - group.remainingDebt).abs() <= 0.009
+        ? group.remainingDebt
+        : cleanAmount;
+
+    final cleanIdemKey = idempotencyKey?.trim();
+    final planned =
+        <
+          ({
+            String borrowId,
+            RepaymentEntry repayment,
+            ExpenseEntry expense,
+            double appliedAmount,
+            String? scopedKey,
+          })
+        >[];
+
+    for (var i = 0; i < eligibleLoans.length; i++) {
+      if (remainingToAllocate <= 0.009) break;
+      final loan = eligibleLoans[i];
+      if (_inFlightBorrowIds.contains(loan.id)) {
+        return 'Repayment is already being processed.';
+      }
+      final sliceKey = (cleanIdemKey != null && cleanIdemKey.isNotEmpty)
+          ? '${cleanIdemKey}_$i'
+          : null;
+      final scopedKey = _normalizedIdempotencyKey(loan.id, sliceKey);
+      if (scopedKey != null &&
+          (_processedIdempotencyKeys.contains(scopedKey) ||
+              loan.repayments.any((r) => r.idempotencyKey == sliceKey))) {
+        return 'Duplicate repayment request ignored.';
+      }
+
+      final sliceAmount = remainingToAllocate >= loan.remainingAmount - 0.009
+          ? loan.remainingAmount
+          : roundCurrency(remainingToAllocate);
+      remainingToAllocate = roundCurrency(remainingToAllocate - sliceAmount);
+
+      final records = _buildRepaymentRecords(
+        existing: loan,
+        appliedAmount: sliceAmount,
+        date: date,
+        note: note,
+        walletId: cleanWalletId,
+        walletName: resolvedWalletName,
+        idempotencyKey: sliceKey,
+        financeController: fc,
+      );
+      planned.add((
+        borrowId: loan.id,
+        repayment: records.repayment,
+        expense: records.expense,
+        appliedAmount: sliceAmount,
+        scopedKey: scopedKey,
+      ));
+    }
+
+    final lockedIds = planned.map((p) => p.borrowId).toList();
+    _inFlightBorrowIds.addAll(lockedIds);
+
+    try {
+      if (_db.isOpen) {
+        try {
+          final result = await _db.recordBorrowedGroupRepaymentAtomic(
+            allocations: planned
+                .map(
+                  (p) => (
+                    borrowId: p.borrowId,
+                    repayment: p.repayment,
+                    expense: p.expense,
+                  ),
+                )
+                .toList(),
+            walletId: cleanWalletId,
+            beforeCommit: beforeCommit,
+          );
+          for (final updatedEntry in result.updatedEntries) {
+            final idx = entries.indexWhere((e) => e.id == updatedEntry.id);
+            if (idx != -1) {
+              entries[idx] = updatedEntry;
+            }
+          }
+          _mutatedBeforeLoad = true;
+          for (final p in planned) {
+            if (p.scopedKey != null) {
+              _processedIdempotencyKeys.add(p.scopedKey!);
+            }
+          }
+          for (final exp in result.expenses) {
+            fc?.recordExternalExpense(exp, persist: false);
+          }
+          if (result.updatedWallet != null) {
+            wc?.applyWalletAccountInMemory(result.updatedWallet!);
+          }
+          return null;
+        } catch (e) {
+          return e.toString().replaceFirst('Bad state: ', '');
+        }
+      }
+
+      // GetStorage / in-memory fallback with snapshot rollback.
+      final entriesSnapshot = List<BorrowedMoneyEntry>.from(entries);
+      final expensesSnapshot = fc != null
+          ? List<ExpenseEntry>.from(fc.expenses)
+          : null;
+      final walletsSnapshot = wc != null
+          ? List<WalletAccount>.from(wc.wallets)
+          : null;
+
+      try {
+        double totalApplied = 0.0;
+        for (final p in planned) {
+          final idx = entries.indexWhere((e) => e.id == p.borrowId);
+          if (idx == -1) continue;
+          final existing = entries[idx];
+          final updatedRepayments = [p.repayment, ...existing.repayments]
+            ..sort((a, b) => b.date.compareTo(a.date));
+          entries[idx] = existing.copyWith(repayments: updatedRepayments);
+          totalApplied = roundCurrency(totalApplied + p.appliedAmount);
+        }
+        _mutatedBeforeLoad = true;
+        _persistToStorage();
+
+        for (final p in planned) {
+          fc?.recordExternalExpense(p.expense, persist: true);
+          if (p.scopedKey != null) {
+            _processedIdempotencyKeys.add(p.scopedKey!);
+          }
+        }
+        if (cleanWalletId != null && totalApplied > 0) {
+          wc?.applyWalletDeltaInMemory(
+            cleanWalletId,
+            -totalApplied,
+            persist: true,
+          );
+        }
+        return null;
+      } catch (e) {
+        entries.assignAll(entriesSnapshot);
+        _persistToStorage();
+        if (fc != null && expensesSnapshot != null) {
+          fc.restoreExpensesSnapshot(expensesSnapshot);
+        }
+        if (wc != null && walletsSnapshot != null) {
+          wc.restoreWalletsSnapshot(walletsSnapshot);
+        }
+        return 'Failed to save repayment: $e';
+      }
+    } finally {
+      _inFlightBorrowIds.removeAll(lockedIds);
     }
   }
 

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:todo_app/controllers/auth_controller.dart';
+import 'package:todo_app/controllers/borrowed_money_controller.dart';
 import 'package:todo_app/controllers/finance_controller.dart';
 import 'package:todo_app/controllers/money_to_receive_controller.dart';
 import 'package:todo_app/models/borrowed_money_model.dart';
@@ -141,8 +142,11 @@ class BudgetController extends GetxController {
     return sorted.isEmpty ? null : sorted.first;
   }
 
-  double actualSpentFor(DateTime month, FinanceController financeController) =>
-      financeController.expensesFor(month);
+  double actualSpentFor(
+    DateTime month,
+    FinanceController financeController, [
+    BorrowedMoneyController? borrowedController,
+  ]) => financeController.normalExpensesFor(month, borrowedController);
 
   double actualIncomeFor(
     DateTime month,
@@ -152,19 +156,25 @@ class BudgetController extends GetxController {
 
   double remainingBudgetFor(
     DateTime month,
-    FinanceController financeController,
-  ) {
+    FinanceController financeController, [
+    BorrowedMoneyController? borrowedController,
+  ]) {
     final limit = budgetForMonth(month)?.monthlyBudgetLimit ?? 0.0;
-    return roundCurrency(limit - actualSpentFor(month, financeController));
+    return roundCurrency(
+      limit - actualSpentFor(month, financeController, borrowedController),
+    );
   }
 
   double budgetUsageRatioFor(
     DateTime month,
-    FinanceController financeController,
-  ) {
+    FinanceController financeController, [
+    BorrowedMoneyController? borrowedController,
+  ]) {
     final limit = budgetForMonth(month)?.monthlyBudgetLimit ?? 0.0;
     if (limit <= 0) return 0.0;
-    return (actualSpentFor(month, financeController) / limit).clamp(0.0, 1.0);
+    return (actualSpentFor(month, financeController, borrowedController) /
+            limit)
+        .clamp(0.0, 1.0);
   }
 
   double incomeProgressRatioFor(

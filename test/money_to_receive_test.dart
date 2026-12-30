@@ -603,7 +603,7 @@ void main() {
         await tester.tap(find.text('Receive'));
         await tester.pumpAndSettle();
 
-        expect(find.text('Money to Receive'), findsWidgets);
+        expect(find.text('Receive'), findsWidgets);
         expect(find.text('Kiran'), findsWidgets);
         expect(find.text('Pending'), findsWidgets);
         expect(tester.takeException(), isNull);

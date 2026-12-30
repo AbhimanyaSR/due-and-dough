@@ -47,7 +47,7 @@ class ReportsScreen extends StatelessWidget {
       backgroundColor: MyLedgerTheme.bgColor,
       appBar: AppBar(
         backgroundColor: MyLedgerTheme.bgColor,
-        title: const Text('Financial Reports'),
+        title: const Text('Reports'),
         actions: [
           IconButton(
             tooltip: 'Previous month',
@@ -93,15 +93,14 @@ class ReportsScreen extends StatelessWidget {
           month,
           receiveController,
         );
-        final totalExpenses = financeController.expensesFor(month);
+        final totalExpenses = financeController.normalExpensesFor(
+          month,
+          borrowedController,
+        );
+        final loanRepayments = borrowedController.repaymentsFor(month);
+        final pendingBorrowed = borrowedController.pendingBorrowedAsOf(month);
         final netEarned = roundCurrency(totalIncome - totalExpenses);
         final cashBalance = financeController.cashBalanceWithTracking(
-          month,
-          walletController: walletController,
-          borrowedController: borrowedController,
-          receiveController: receiveController,
-        );
-        final netAvailable = financeController.netAvailableBalanceWithTracking(
           month,
           walletController: walletController,
           borrowedController: borrowedController,
@@ -111,10 +110,11 @@ class ReportsScreen extends StatelessWidget {
             ? 0.0
             : ((totalIncome - totalExpenses) / totalIncome) * 100;
 
-        // Expense category breakdown
-        final monthExpenses = financeController.expenses
-            .where((e) => financeController.sameMonth(e.date, month))
-            .toList();
+        // Normal expense category breakdown (excludes loan repayments)
+        final monthExpenses = financeController.normalExpenseEntriesFor(
+          month,
+          borrowedController,
+        );
         final byCategory = <String, double>{};
         for (final e in monthExpenses) {
           byCategory[e.category] = roundCurrency(
@@ -159,9 +159,14 @@ class ReportsScreen extends StatelessWidget {
                     Colors.teal.shade700,
                   ),
                   _metricRow(
-                    'Total Expenses',
+                    'Normal Expenses',
                     formatMoney(totalExpenses),
                     Colors.red.shade700,
+                  ),
+                  _metricRow(
+                    'Loan Repayments',
+                    formatMoney(loanRepayments),
+                    Colors.orange.shade800,
                   ),
                   const Divider(height: 16),
                   _metricRow(
@@ -179,14 +184,14 @@ class ReportsScreen extends StatelessWidget {
                   _metricRow(
                     'Cash Balance',
                     formatMoney(cashBalance),
-                    MyLedgerTheme.darkPurple,
-                  ),
-                  _metricRow(
-                    'Net Available (After Liabilities)',
-                    formatMoney(netAvailable),
-                    netAvailable >= 0
+                    cashBalance >= 0
                         ? Colors.green.shade700
                         : Colors.red.shade700,
+                  ),
+                  _metricRow(
+                    'Pending Debt (Tracked Separately)',
+                    formatMoney(pendingBorrowed),
+                    Colors.orange.shade800,
                   ),
                 ],
               ),
@@ -272,7 +277,10 @@ class ReportsScreen extends StatelessWidget {
                       m,
                       receiveController,
                     );
-                    final exp = financeController.expensesFor(m);
+                    final exp = financeController.normalExpensesFor(
+                      m,
+                      borrowedController,
+                    );
                     final net = roundCurrency(inc - exp);
                     return Padding(
                       padding: const EdgeInsets.symmetric(vertical: 5),

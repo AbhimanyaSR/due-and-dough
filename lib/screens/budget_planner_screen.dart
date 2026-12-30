@@ -46,6 +46,7 @@ class BudgetPlannerScreen extends StatelessWidget {
       final actualSpent = budgetController.actualSpentFor(
         month,
         financeController,
+        borrowedController,
       );
 
       final incomeTarget = budget?.monthlyIncomeTarget ?? 0.0;
@@ -58,9 +59,10 @@ class BudgetPlannerScreen extends StatelessWidget {
           ? 0.0
           : (actualIncome / incomeTarget).clamp(0.0, 1.0);
 
-      final monthExpenses = financeController.expenses
-          .where((e) => financeController.sameMonth(e.date, month))
-          .toList();
+      final monthExpenses = financeController.normalExpenseEntriesFor(
+        month,
+        borrowedController,
+      );
       final byCategory = <String, double>{};
       for (final e in monthExpenses) {
         byCategory[e.category] = roundCurrency(

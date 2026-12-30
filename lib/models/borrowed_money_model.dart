@@ -1,3 +1,138 @@
+/// Normalizes a lender's name so records for the same person group together
+/// regardless of leading/trailing whitespace or casing, while different people
+/// never merge.
+String normalizePersonGroupKey(String name) => name.trim().toLowerCase();
+
+enum BorrowedHistoryType { borrowed, repayment }
+
+/// Represents a single borrowing or repayment event inside a person's
+/// grouped transaction history.
+class BorrowedGroupHistoryItem {
+  final BorrowedHistoryType type;
+  final String borrowId;
+  final String? repaymentId;
+  final DateTime date;
+  final double amount;
+  final String note;
+  final DateTime? dueDate;
+  final String? walletId;
+  final String? walletName;
+  final BorrowStatus? loanStatus;
+  final double? loanRemaining;
+
+  const BorrowedGroupHistoryItem({
+    required this.type,
+    required this.borrowId,
+    this.repaymentId,
+    required this.date,
+    required this.amount,
+    this.note = '',
+    this.dueDate,
+    this.walletId,
+    this.walletName,
+    this.loanStatus,
+    this.loanRemaining,
+  });
+}
+
+/// Display & calculation view grouping multiple [BorrowedMoneyEntry] records
+/// from the same lender without altering or merging database records.
+class BorrowedPersonGroup {
+  final String groupKey;
+  final String personName;
+  final List<BorrowedMoneyEntry> entries;
+
+  const BorrowedPersonGroup({
+    required this.groupKey,
+    required this.personName,
+    required this.entries,
+  });
+
+  double get totalBorrowed =>
+      roundCurrency(entries.fold<double>(0.0, (sum, e) => sum + e.amount));
+
+  double get totalRepaid =>
+      roundCurrency(entries.fold<double>(0.0, (sum, e) => sum + e.totalRepaid));
+
+  double get remainingDebt => roundCurrency(
+    entries.fold<double>(0.0, (sum, e) => sum + e.remainingAmount),
+  );
+
+  BorrowStatus get status {
+    if (remainingDebt <= 0.009) return BorrowStatus.fullyPaid;
+    if (totalRepaid > 0.009) return BorrowStatus.partiallyPaid;
+    return BorrowStatus.pending;
+  }
+
+  double get progress =>
+      totalBorrowed <= 0 ? 0.0 : (totalRepaid / totalBorrowed).clamp(0.0, 1.0);
+
+  bool isOverdue([DateTime? reference]) =>
+      entries.any((e) => e.isOverdue(reference));
+
+  DateTime get latestBorrowedDate {
+    var latest = entries.first.borrowedDate;
+    for (final entry in entries.skip(1)) {
+      if (entry.borrowedDate.isAfter(latest)) {
+        latest = entry.borrowedDate;
+      }
+    }
+    return latest;
+  }
+
+  int get borrowingCount => entries.length;
+
+  int get repaymentCount =>
+      entries.fold<int>(0, (sum, e) => sum + e.repayments.length);
+
+  List<BorrowedMoneyEntry> get unpaidEntriesOldestFirst =>
+      entries.where((e) => e.remainingAmount > 0.009).toList()
+        ..sort((a, b) => a.borrowedDate.compareTo(b.borrowedDate));
+
+  /// Chronological transaction history (newest first) containing individual
+  /// borrowing dates/amounts and repayment dates/amounts.
+  List<BorrowedGroupHistoryItem> get transactionHistory {
+    final items = <BorrowedGroupHistoryItem>[];
+    for (final entry in entries) {
+      items.add(
+        BorrowedGroupHistoryItem(
+          type: BorrowedHistoryType.borrowed,
+          borrowId: entry.id,
+          date: entry.borrowedDate,
+          amount: entry.amount,
+          note: entry.description,
+          dueDate: entry.dueDate,
+          loanStatus: entry.status,
+          loanRemaining: entry.remainingAmount,
+        ),
+      );
+      for (final rep in entry.repayments) {
+        items.add(
+          BorrowedGroupHistoryItem(
+            type: BorrowedHistoryType.repayment,
+            borrowId: entry.id,
+            repaymentId: rep.id,
+            date: rep.date,
+            amount: rep.amount,
+            note: rep.note,
+            walletId: rep.walletId,
+            walletName: rep.walletName,
+          ),
+        );
+      }
+    }
+    items.sort((a, b) {
+      final dateCmp = b.date.compareTo(a.date);
+      if (dateCmp != 0) return dateCmp;
+      if (a.type != b.type) {
+        return a.type == BorrowedHistoryType.repayment ? -1 : 1;
+      }
+      return 0;
+    });
+    return items;
+  }
+}
+
 /// Currency rounding helper to avoid floating-point drift on repayments.
 double roundCurrency(double value) => (value * 100).roundToDouble() / 100;
 

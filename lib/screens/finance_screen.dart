@@ -284,7 +284,9 @@ class FinanceScreen extends StatelessWidget {
     final monthExpenses = controller.expenses
         .where((e) => controller.sameMonth(e.date, month))
         .toList();
-    final monthBorrowed = borrowedController.entriesForMonth(month);
+    final monthBorrowedGroups = borrowedController.groupEntriesByPerson(
+      borrowedController.entriesForMonth(month),
+    );
     final monthLent = receiveController.entriesForMonth(month);
 
     return Scaffold(
@@ -342,7 +344,7 @@ class FinanceScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Net Available Balance',
+                    'Available Balance',
                     style: TextStyle(color: Colors.grey),
                   ),
                   const SizedBox(height: 4),
@@ -355,7 +357,7 @@ class FinanceScreen extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    'After pending liabilities (${formatMoney(pendingBorrowed)})',
+                    'Pending debt tracked separately (${formatMoney(pendingBorrowed)})',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Colors.grey.shade700,
                     ),
@@ -559,7 +561,7 @@ class FinanceScreen extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'Borrowed in ${formatMonthName(month)} (${monthBorrowed.length})',
+                'Borrowed in ${formatMonthName(month)} (${monthBorrowedGroups.length})',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               TextButton(
@@ -568,7 +570,7 @@ class FinanceScreen extends StatelessWidget {
               ),
             ],
           ),
-          if (monthBorrowed.isEmpty)
+          if (monthBorrowedGroups.isEmpty)
             const Padding(
               padding: EdgeInsets.all(12),
               child: Text(
@@ -576,23 +578,24 @@ class FinanceScreen extends StatelessWidget {
                 style: TextStyle(color: Colors.grey),
               ),
             ),
-          ...monthBorrowed.map((b) {
-            final statusColor = borrowStatusColor(b.status);
+          ...monthBorrowedGroups.map((g) {
+            final statusColor = borrowStatusColor(g.status);
             return Card(
               margin: const EdgeInsets.only(top: 7),
               child: ListTile(
-                onTap: () =>
-                    Get.to(() => BorrowedMoneyDetailScreen(entryId: b.id)),
+                onTap: () => Get.to(
+                  () => BorrowedPersonDetailScreen(personKey: g.groupKey),
+                ),
                 leading: CircleAvatar(
                   backgroundColor: statusColor.withValues(alpha: 0.12),
                   child: Icon(Icons.handshake_outlined, color: statusColor),
                 ),
-                title: Text(b.personName),
+                title: Text(g.personName),
                 subtitle: Text(
-                  '${b.status.label} • Left: ${formatMoney(b.remainingAmount)} • ${formatShortDate(b.borrowedDate)}',
+                  '${g.status.label} • ${g.borrowingCount} ${g.borrowingCount == 1 ? 'record' : 'records'} • Left: ${formatMoney(g.remainingDebt)}',
                 ),
                 trailing: Text(
-                  formatMoney(b.amount),
+                  formatMoney(g.totalBorrowed),
                   style: const TextStyle(
                     fontWeight: FontWeight.w600,
                     color: Colors.deepPurple,

@@ -16,6 +16,7 @@ import 'package:todo_app/controllers/savings_goal_controller.dart';
 import 'package:todo_app/controllers/todo_controller.dart';
 import 'package:todo_app/controllers/wallet_controller.dart';
 import 'package:todo_app/main.dart';
+import 'package:todo_app/screens/reports_screen.dart';
 import 'package:todo_app/services/supabase_service.dart';
 
 void main() {
@@ -94,7 +95,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Financial Reports'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(ReportsScreen),
+          matching: find.text('Reports'),
+        ),
+        findsOneWidget,
+      );
 
       // Switch back to Tasks tab
       await tester.tap(

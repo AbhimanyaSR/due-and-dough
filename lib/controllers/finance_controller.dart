@@ -200,30 +200,44 @@ class FinanceController extends GetxController {
     ExpenseEntry expense, [
     BorrowedMoneyController? borrowedController,
   ]) {
-    if (borrowedController != null &&
-        borrowedController.findRepaymentByExpenseId(expense.id) != null) {
+    final resolvedBorrowed =
+        borrowedController ??
+        (Get.isRegistered<BorrowedMoneyController>()
+            ? Get.find<BorrowedMoneyController>()
+            : null);
+    if (resolvedBorrowed != null &&
+        resolvedBorrowed.findRepaymentByExpenseId(expense.id) != null) {
       return true;
     }
     if (expense.category == borrowedRepaymentCategory) {
-      if (borrowedController == null || borrowedController.entries.isNotEmpty) {
+      if (resolvedBorrowed == null || resolvedBorrowed.entries.isNotEmpty) {
         return true;
       }
     }
     return false;
   }
 
+  /// Normal (non-repayment) expense entries during [month].
+  List<ExpenseEntry> normalExpenseEntriesFor(
+    DateTime month, [
+    BorrowedMoneyController? borrowedController,
+  ]) => expenses
+      .where(
+        (e) =>
+            sameMonth(e.date, month) &&
+            !isLoanRepaymentExpense(e, borrowedController),
+      )
+      .toList();
+
   /// Normal (non-repayment) expenses during [month].
   double normalExpensesFor(
     DateTime month, [
     BorrowedMoneyController? borrowedController,
   ]) => roundCurrency(
-    expenses
-        .where(
-          (e) =>
-              sameMonth(e.date, month) &&
-              !isLoanRepaymentExpense(e, borrowedController),
-        )
-        .fold<double>(0.0, (s, e) => s + e.amount),
+    normalExpenseEntriesFor(
+      month,
+      borrowedController,
+    ).fold<double>(0.0, (s, e) => s + e.amount),
   );
 
   /// Calculates available cash as of [asOf] by replaying actual cash movements

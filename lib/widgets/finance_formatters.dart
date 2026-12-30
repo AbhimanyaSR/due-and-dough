@@ -140,7 +140,10 @@ Future<void> showMonthHistorySheet(
                       m,
                       receiveController,
                     );
-                    final exp = financeController.expensesFor(m);
+                    final exp = financeController.normalExpensesFor(
+                      m,
+                      borrowedController,
+                    );
                     final bor = borrowedController.borrowedFor(m);
                     final rep = borrowedController.repaymentsFor(m);
                     final lent = receiveController?.givenFor(m) ?? 0.0;

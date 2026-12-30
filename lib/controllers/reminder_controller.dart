@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:get/get.dart';
+import 'package:todo_app/controllers/todo_controller.dart';
 import 'package:todo_app/models/reminder_model.dart';
 import 'package:todo_app/services/local_database.dart';
 import 'package:todo_app/services/reminder_notification_service.dart';
@@ -134,12 +135,140 @@ class ReminderController extends GetxController {
     }
   }
 
+  static String taskReminderId(String todoId) => 'task_rem_$todoId';
+
+  LocalReminder? findByTaskId(String todoId) {
+    if (todoId.isEmpty) return null;
+    final deterministicId = taskReminderId(todoId);
+    for (final r in reminders) {
+      if ((r.relatedType == ReminderRelatedType.task &&
+              r.relatedId == todoId) ||
+          r.id == deterministicId) {
+        return r;
+      }
+    }
+    return null;
+  }
+
+  /// Creates or updates a reminder linked to a [Todo] task using a
+  /// deterministic ID so edits never duplicate local notifications.
+  Future<String?> upsertTaskReminder({
+    required String todoId,
+    required String title,
+    required DateTime remindAt,
+    String notes = '',
+    bool isDone = false,
+  }) async {
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty) return 'Reminder title is required.';
+
+    final existing = findByTaskId(todoId);
+    final reminderId = existing?.id ?? taskReminderId(todoId);
+    final reminder = LocalReminder(
+      id: reminderId,
+      title: cleanTitle,
+      notes: notes.trim(),
+      remindAt: remindAt,
+      relatedType: ReminderRelatedType.task,
+      relatedId: todoId,
+      isDone: isDone,
+      createdAt: existing?.createdAt,
+    );
+
+    final idx = reminders.indexWhere((r) => r.id == reminderId);
+    if (idx == -1) {
+      reminders.add(reminder);
+    } else {
+      reminders[idx] = reminder;
+    }
+    _sortReminders();
+    if (_db.isOpen) {
+      await _db.upsertReminderRow(reminder.toRow());
+    }
+    if (isDone) {
+      await _notifications.cancelReminder(reminderId);
+    } else {
+      await _notifications.scheduleReminder(reminder);
+    }
+    return null;
+  }
+
+  Future<void> setTaskReminderDone(String todoId, bool isDone) async {
+    final existing = findByTaskId(todoId);
+    if (existing == null) {
+      if (isDone) {
+        await _notifications.cancelReminder(taskReminderId(todoId));
+      }
+      return;
+    }
+    if (existing.isDone == isDone) {
+      if (isDone) {
+        await _notifications.cancelReminder(existing.id);
+      }
+      return;
+    }
+    final idx = reminders.indexWhere((r) => r.id == existing.id);
+    if (idx == -1) return;
+    final updated = existing.copyWith(isDone: isDone);
+    reminders[idx] = updated;
+    _sortReminders();
+    if (_db.isOpen) {
+      await _db.upsertReminderRow(updated.toRow());
+    }
+    if (isDone) {
+      await _notifications.cancelReminder(updated.id);
+    } else {
+      await _notifications.scheduleReminder(updated);
+    }
+  }
+
+  Future<void> deleteTaskReminder(String todoId) async {
+    final deterministicId = taskReminderId(todoId);
+    final matchingIds = reminders
+        .where(
+          (r) =>
+              (r.relatedType == ReminderRelatedType.task &&
+                  r.relatedId == todoId) ||
+              r.id == deterministicId,
+        )
+        .map((r) => r.id)
+        .toList();
+
+    reminders.removeWhere(
+      (r) =>
+          (r.relatedType == ReminderRelatedType.task &&
+              r.relatedId == todoId) ||
+          r.id == deterministicId,
+    );
+
+    final idsToCancel = <String>{...matchingIds, deterministicId};
+    for (final id in idsToCancel) {
+      if (_db.isOpen) {
+        await _db.deleteReminderRow(id);
+      }
+      await _notifications.cancelReminder(id);
+    }
+  }
+
   Future<void> deleteReminder(String id) async {
+    LocalReminder? removed;
+    for (final r in reminders) {
+      if (r.id == id) {
+        removed = r;
+        break;
+      }
+    }
     reminders.removeWhere((r) => r.id == id);
     if (_db.isOpen) {
       await _db.deleteReminderRow(id);
     }
     await _notifications.cancelReminder(id);
+    if (removed != null &&
+        removed.relatedType == ReminderRelatedType.task &&
+        removed.relatedId != null &&
+        Get.isRegistered<TodoController>()) {
+      Get.find<TodoController>().clearReminderMetadata(removed.relatedId!);
+    }
   }
 
   Future<void> clearCompleted() async {

@@ -84,7 +84,7 @@ class MoneyToReceiveDetailScreen extends StatelessWidget {
       final entry = controller.findById(entryId);
       if (entry == null) {
         return Scaffold(
-          appBar: AppBar(title: const Text('Money to Receive')),
+          appBar: AppBar(title: const Text(' Receive')),
           body: const Center(
             child: Text('This record is no longer available.'),
           ),
